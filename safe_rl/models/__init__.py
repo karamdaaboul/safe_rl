@@ -3,6 +3,7 @@
 from .actor import DeterministicActor, GaussianActor, StochasticActor
 from .actor_critic import ActorCritic
 from .actor_critic_cost import ActorCriticCost
+from .actor_critic_roa import ActorCriticROA, StateHistoryEncoder
 from .actor_critic_recurrent import ActorCriticRecurrent
 from .critic import DistributionalCritic, DuelingQuantileCritic, QuantileCritic, StandardCritic
 from .dime_actor_critic import DIMEActorCritic
@@ -16,6 +17,7 @@ from .td3_actor_critic import TD3ActorCritic
 __all__ = [
     "ActorCritic",
     "ActorCriticCost",
+    "ActorCriticROA",
     "ActorCriticRecurrent",
     "DIMEActorCritic",
     "DeterministicActor",
@@ -27,6 +29,7 @@ __all__ = [
     "SACActorCritic",
     "SafeSACActorCritic",
     "StandardCritic",
+    "StateHistoryEncoder",
     "StochasticActor",
     "StudentTeacher",
     "StudentTeacherRecurrent",

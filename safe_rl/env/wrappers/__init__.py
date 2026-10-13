@@ -8,6 +8,7 @@ _WRAPPERS = {
     "CLFRewardWrapper": ".clf_reward_wrapper",
     "GeometricMarginWrapper": ".geom_margin_wrapper",
     "HorizonAugmentedVecEnv": ".horizon_augmented_vec_env",
+    "ROAObsWrapper": ".roa_obs_wrapper",
     "SGCBFStateWrapper": ".sg_state_wrapper",
     "SimplexRTAWrapper": ".simplex_rta_wrapper",
     "VisionFeatureWrapper": ".vision_feature_wrapper",

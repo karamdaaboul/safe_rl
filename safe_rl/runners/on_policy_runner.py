@@ -9,6 +9,7 @@ from collections import deque
 import safe_rl
 from safe_rl.algorithms import PPOL_PID, REPPO
 from safe_rl.env import VecEnv
+from safe_rl.env.wrappers.roa_obs_wrapper import ROAObsWrapper
 from safe_rl.models import ActorCriticCost
 from safe_rl.modules import EmpiricalNormalization
 from safe_rl.runners.registry import ON_POLICY_TRAINING_TYPES, resolve_class
@@ -23,6 +24,9 @@ class OnPolicyRunner:
         self.alg_cfg = train_cfg["algorithm"]
         self.policy_cfg = train_cfg["policy"]
         self.device = device
+        # ROA policies read [obs | priv | history]; other policies on the same task never see priv.
+        if getattr(getattr(safe_rl.models, str(self.policy_cfg.get("class_name")), None), "requires_roa_obs", False):
+            env = ROAObsWrapper(env)
         self.env = env
         self.bootstrap_final_observations = bool(self.cfg.get("bootstrap_final_observations", False))
         if self.bootstrap_final_observations:
@@ -82,6 +86,8 @@ class OnPolicyRunner:
             self.policy_cfg["num_costs"] = len(self.alg_cfg["cost_limits"])
 
         policy_class = resolve_class("safe_rl.models", policy_class_name, "policy")
+        if getattr(policy_class, "requires_roa_obs", False):
+            self.policy_cfg.update(self.env.roa_obs_dims)
 
         # Safe RL needs a cost critic; plain ActorCritic is reward-only and would fail later with
         # an obscure AttributeError deep in the algorithm's update. Fail here, naming the fix.
@@ -121,6 +127,13 @@ class OnPolicyRunner:
         self.alg = alg_class(
             policy, device=self.device, **self.alg_cfg, multi_gpu_cfg=self.multi_gpu_cfg
         )
+
+        # ROA: every N-th iteration the history encoder drives the rollout and is supervised
+        self._roa_interval = int(getattr(self.alg, "roa_adaptation_interval", 0))
+        if getattr(policy_class, "requires_roa_obs", False) and self._roa_interval <= 0:
+            raise ValueError(
+                f"{policy_class_name} needs 'algorithm.roa_cfg' (PPO), otherwise its history encoder is never trained."
+            )
 
         # store training configuration
         self.num_steps_per_env = self.cfg["num_steps_per_env"]
@@ -303,6 +316,9 @@ class OnPolicyRunner:
         for it in range(start_iter, tot_iter):
             start = time.time()
             rollout_cost_sum = None  # per-constraint cost summed over this rollout (cost_signal)
+            roa_adaptation = self._roa_interval > 0 and it % self._roa_interval == 0
+            if self._roa_interval > 0:
+                self.alg.policy.use_history_latent = roa_adaptation
             # Rollout
             with torch.inference_mode():
                 for _ in range(self.num_steps_per_env):
@@ -426,7 +442,10 @@ class OnPolicyRunner:
                         self.alg.compute_cost_returns(privileged_obs)
 
             # update policy
-            if is_saferl:
+            if roa_adaptation:
+                self.alg.policy.use_history_latent = False
+                loss_dict = self.alg.update_roa_adaptation()
+            elif is_saferl:
                 current_costs = None
                 if self.cost_signal == "rollout_rate" and rollout_cost_sum is not None:
                     per_step = rollout_cost_sum / float(self.num_steps_per_env * self.env.num_envs)
