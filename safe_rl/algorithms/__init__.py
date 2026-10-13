@@ -8,7 +8,6 @@ from .distillation import Distillation
 from .fhdcmpo import FHDCMPO
 from .fhdcmpo_dime import FHDCMPODIME
 from .fhdcmpo_per_state import FHDCMPOPerState
-from .fhdcmpo_surv import FHDCMPOSurv
 from .focops import FOCOPS
 from .fppo import FPPO
 from .fast_sac import FastSAC
@@ -24,7 +23,6 @@ from .rcppo import RCPPO
 from .reppo import REPPO
 from .reppo_dime import REPPODIME
 from .sac import SAC
-from .vt_mpo import VTMPO
 from .safe_sac import SafeSAC
 
 __all__ = [
@@ -36,7 +34,6 @@ __all__ = [
     "FHDCMPO",
     "FHDCMPODIME",
     "FHDCMPOPerState",
-    "FHDCMPOSurv",
     "FOCOPS",
     "FPPO",
     "FastSAC",
@@ -52,6 +49,5 @@ __all__ = [
     "REPPO",
     "REPPODIME",
     "SAC",
-    "VTMPO",
     "SafeSAC",
 ]

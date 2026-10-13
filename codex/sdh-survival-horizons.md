@@ -6,6 +6,11 @@ arXiv:2602.04599v1, 4 Feb 2026) into this repo, as two arms. **Status: implement
 NOT yet evaluated.** No arm has reached an operating point, so there is no evidence here that it
 helps — only that it runs and that the shaping is genuinely active.*
 
+> **2026-10-13: both arms removed.** `VTMPO` (`vt_mpo.py`) and `FHDCMPOSurv` (`fhdcmpo_surv.py`) and
+> their configs were deleted as unused; recover them from commit `593b03e`. The shared plumbing
+> (`safe_rl/common/continuation.py`, `ReplayStorage.survival_lambda`, `survival_discount` in
+> SAC/MPO, `tests/test_survival_horizons.py`) was kept.
+
 Related: [[fh-cost-target-and-duals]] (the measurements that motivated this),
 [[cvpo-cost-critic-investigation]], [[cvpo-per-state-lambda]], [[cvpo-negative-result]].
 
