@@ -159,3 +159,31 @@ def test_safe_sac_integral_cap_bounds_lambda(pid_i_max, expected) -> None:
     for _ in range(200):
         alg.update_lagrangian_multipliers([75.0])  # violation 50 per call
     assert alg.lambdas[0] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("sum_norm", [True, False])
+def test_safe_sac_lagrangian_weights(sum_norm) -> None:
+    """sum_norm divides the whole objective by 1 + λ (as PPOL_PID does), so the cost weight is
+    λ/(1+λ) against 1/(1+λ) for reward: past λ = 1 cost outweighs reward. Dividing only the cost
+    term (the old code) capped the cost weight at 1, so the constraint could not win a conflict."""
+    from safe_rl.algorithms import SafeSAC
+
+    alg = SafeSAC(_make_safe_policy(num_costs=2), cost_limits=[25.0, 25.0], sum_norm=sum_norm, device="cpu")
+    q_r = torch.tensor([[2.0], [-1.0]])
+    q_c = torch.tensor([[3.0, 1.0], [0.5, 2.0]])
+    alg.lambdas = [1.0, 3.0]
+    penalty = (q_c * torch.tensor([1.0, 3.0])).sum(dim=-1, keepdim=True)
+    expected = (q_r - penalty) / 5.0 if sum_norm else q_r - penalty
+    torch.testing.assert_close(alg._penalized_q(q_r, q_c), expected)
+
+    alg.lambdas = [0.0, 0.0]
+    torch.testing.assert_close(alg._penalized_q(q_r, q_c), q_r)  # λ = 0 is plain SAC
+
+
+def test_safe_sac_large_lambda_is_pure_cost_descent() -> None:
+    from safe_rl.algorithms import SafeSAC
+
+    alg = SafeSAC(_make_safe_policy(), cost_limits=[25.0], sum_norm=True, device="cpu")
+    alg.lambdas = [1e6]
+    q_r, q_c = torch.tensor([[50.0]]), torch.tensor([[3.0]])
+    torch.testing.assert_close(alg._penalized_q(q_r, q_c), -q_c, atol=1e-4, rtol=0)

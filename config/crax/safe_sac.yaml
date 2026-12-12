@@ -18,7 +18,7 @@ algorithm:
   max_grad_norm: 1.0
   lagrangian_pid:
   - 0.05
-  - 0.01
+  - 0.0003
   - 0.05
   lambda_init:
   - 0.001

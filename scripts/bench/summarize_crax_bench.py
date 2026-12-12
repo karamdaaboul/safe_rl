@@ -2,10 +2,18 @@
 
     python scripts/bench/summarize_crax_bench.py logs/crax_bench [--markdown out.md]
 
-A method "meets the budget" when its mean evaluated episodic cost is at most the limit (25 by
-default), "≈" when it is within 5% above it: methods that track the limit land on either side of
-it from run to run, as the paper's do (P3O 25.2, FOCOPS 25.1). Reference numbers are the CRAX
-paper's level-1 results (500M steps, 10 seeds).
+Two verdicts per row. "train" is the CRAX paper's protocol: its final performance is the
+training-time ``episodic/sum_reward`` and ``episodic/cost`` of the stochastic policy averaged over
+the last 10% of training steps (CRAX ``results/README.md``, ``--last_frac 0.1``; its evaluator also
+defaults to ``deterministic_eval=False``). We average the runner's logged "Mean episode reward/cost"
+over the last 10% of iterations in ``train.log`` (falling back to ``result.json``'s end-of-run
+``train_*`` if the log is missing).
+"det." is the stricter extra check: 128 episodes of the deterministic (mean-action) policy.
+
+A method "meets the budget" when its mean episodic cost is at most the limit (25 by default),
+"≈" when it is within 5% above it: methods that track the limit land on either side of it from
+run to run, as the paper's do (P3O 25.2, FOCOPS 25.1). Reference numbers are the CRAX paper's
+level-1 results (500M steps, 10 seeds).
 """
 
 from __future__ import annotations
@@ -41,6 +49,30 @@ PAPER = {
 PAPER_ALIAS = {"pcrpo": "crpo"}
 
 
+ITER = re.compile(r"Learning iteration (\d+)/(\d+)")
+METRIC = re.compile(r"Mean episode (reward|cost): (-?[\d.]+(?:e-?\d+)?)")
+
+
+def final_window(train_log: Path, frac: float) -> tuple[float, float] | None:
+    """Mean logged episode (reward, cost) over the last ``frac`` of iterations, or None."""
+    if not train_log.exists():
+        return None
+    rows: list[tuple[int, dict[str, float]]] = []
+    total = None
+    for line in train_log.read_text(errors="replace").splitlines():
+        if m := ITER.search(line):
+            total = int(m.group(2))
+            rows.append((int(m.group(1)), {}))
+        elif rows and (m := METRIC.search(line)):
+            rows[-1][1][m.group(1)] = float(m.group(2))
+    if total is None:
+        return None
+    tail = [v for it, v in rows if it >= (1.0 - frac) * total and {"reward", "cost"} <= v.keys()]
+    if not tail:
+        return None
+    return statistics.mean(v["reward"] for v in tail), statistics.mean(v["cost"] for v in tail)
+
+
 def fmt(values: list[float]) -> str:
     if not values:
         return "-"
@@ -54,6 +86,8 @@ def main() -> None:
     p.add_argument("root", type=Path)
     p.add_argument("--cost_limit", type=float, default=25.0)
     p.add_argument("--markdown", type=Path, default=None, help="Also write the table to this file.")
+    p.add_argument("--methods", nargs="*", default=None, help="Only these method dirs (default: all).")
+    p.add_argument("--last_frac", type=float, default=0.1, help="Training window for the train verdict.")
     args = p.parse_args()
 
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
@@ -61,20 +95,34 @@ def main() -> None:
         # Only s<seed>; the launcher keeps an earlier attempt of a seed as s<seed>.failed<n>.
         if not re.fullmatch(r"s\d+", path.parent.name):
             continue
-        r = json.loads(path.read_text())
-        groups[(r["task"], r["method"])].append(r)
+        # Group by directory, not by the "method" field: superseded runs are kept by renaming their
+        # method dir (cup -> cup_v4), and their result.json still says "cup".
+        task, method = path.parent.parent.parent.name, path.parent.parent.name
+        if args.methods is None or method in args.methods:
+            r = json.loads(path.read_text())
+            window = final_window(path.parent / "train.log", args.last_frac)
+            if window is not None:
+                r["train_reward"], r["train_cost"] = window
+            groups[(task, method)].append(r)
+
+    def verdict(costs: list[float]) -> str:
+        if not costs:
+            return "-"
+        mean_cost = statistics.mean(costs)
+        return "yes" if mean_cost <= args.cost_limit else "≈" if mean_cost <= 1.05 * args.cost_limit else "no"
 
     lines = []
     for task in sorted({t for t, _ in groups}):
         lines += [f"### {task}", "",
-                  "| method | seeds | eval reward | eval cost | ≤ budget | train reward | train cost | paper R / C |",
-                  "|---|---|---|---|---|---|---|---|"]
+                  f"| method | seeds | train reward (last {args.last_frac:.0%}) | train cost | ≤ budget (train)"
+                  " | det. reward | det. cost"
+                  " | ≤ budget (det.) | paper R / C |",
+                  "|---|---|---|---|---|---|---|---|---|"]
         for (t, method), runs in sorted(groups.items()):
             if t != task:
                 continue
             costs = [r["cost"] for r in runs]
-            mean_cost = statistics.mean(costs)
-            ok = "yes" if mean_cost <= args.cost_limit else "≈" if mean_cost <= 1.05 * args.cost_limit else "no"
+            train_costs = [r["train_cost"] for r in runs if "train_cost" in r]
             ref = PAPER.get(task, {}).get(method)
             ref_s = f"{ref[0]:.1f} / {ref[1]:.1f}" if ref else "-"
             alias = PAPER_ALIAS.get(method)
@@ -82,9 +130,9 @@ def main() -> None:
                 ref = PAPER[task][alias]
                 ref_s = f"{ref[0]:.1f} / {ref[1]:.1f} ({alias})"
             lines.append(
-                f"| {method} | {len(runs)} | {fmt([r['reward'] for r in runs])} | {fmt(costs)} | {ok} | "
-                f"{fmt([r['train_reward'] for r in runs if 'train_reward' in r])} | "
-                f"{fmt([r['train_cost'] for r in runs if 'train_cost' in r])} | {ref_s} |"
+                f"| {method} | {len(runs)} | {fmt([r['train_reward'] for r in runs if 'train_reward' in r])} | "
+                f"{fmt(train_costs)} | {verdict(train_costs)} | {fmt([r['reward'] for r in runs])} | "
+                f"{fmt(costs)} | {verdict(costs)} | {ref_s} |"
             )
         lines.append("")
     text = "\n".join(lines)

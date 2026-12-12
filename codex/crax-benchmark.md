@@ -4,6 +4,13 @@ Goal: every safety method in `safe_rl` trained on [CRAX](https://github.com/TTom
 results "good enough", read as **reward near the CRAX paper's constrained baselines at episodic cost
 ≤ 25** (the paper's bound).
 
+## Method set (2026-12-12)
+
+The final repo keeps PPO and SAC (bases, unconstrained reference), PPOL-PID, P3O, CUP, FOCOPS, CPO, PCRPO,
+FPPO and SafeSAC. CVPO, CVPOPerState, the FHDCMPO variants, MPO/MPODIME, PCPO and RCPPO moved to branch
+`cvpo-mpo-family` (commit 8a4dd4d); their rows below are kept for the record only. Lanes already queued
+on snapshot v5 still run PCPO (Reacher, Goal); those results also belong to that branch.
+
 ## Setup
 
 - CRAX clone: `/home/human/workspaces/CRAX` (commit 63504b5). Venv: `~/venvs/crax` (py3.11; torch
@@ -65,6 +72,23 @@ Paper (500M steps): 36.6 / 100.4. The unconstrained baseline matches.
   CRAX PointGoal1 reward stayed ~0.3 with ν = 0 and the action std drifting up (1.0 → 1.25). Fix:
   KL to a frozen copy of the post-Phase-1 policy (`_frozen_copy`, as in OmniSafe).
   Test: `tests/algorithms/test_cup.py` (fails on the old code).
+- **CUP Phase 2 had no step size of its own** (found 2026-12-12, snapshot v6). The projection used
+  the shared optimizer at Phase 1's adaptive rate, which swings 1e-5..1e-3 on the Phase-1 KL. On
+  PointCircle (seed 1, same start) `nu_max` 5 gave 130.4 / 44.6 (ν at the cap for 741 of 800
+  updates; the rate sat near 1e-5 while cost climbed, so the projection barely moved), while
+  `nu_max` 2 gave 118.1 / 26.6 (high rate; Phase 2 often overshot the KL bound in one epoch). Fix:
+  `projection_lr` (default = the initial `learning_rate`, as in OmniSafe's fixed actor rate);
+  Phase 1's rate is restored afterwards. Tests in `tests/algorithms/test_cup.py`.
+- **SafeSAC's sum_norm capped the cost weight at 1** (found 2026-12-12, snapshot v7). The actor
+  ascended `Q_r - λ/(1+λ)·Q_c`: only the cost term was divided by 1 + λ, so cost could never
+  outweigh reward, and whenever the two conflict the constraint cannot be enforced. λ sat at
+  `lambda_max` in 84% of updates on PointGoal (training cost ~33; the deterministic eval passed
+  at 34.6 / 24.2 only because it is safer than the stochastic policy) and most of Reacher
+  (training cost 26-29, eval 92.2 / 26.4). Fix: divide the whole objective,
+  `(Q_r - λ·Q_c)/(1+λ)`, as PPOL_PID does with its advantages (PID-Lagrangian paper, OmniSafe).
+  Tests in `tests/algorithms/test_safe_sac_nstep.py`. Note: that Reacher run (and the v5 Circle
+  run on KISSKI) used 256 envs, not the protocol's 512: the KISSKI submit omitted
+  `--num_envs_off_policy 512` (the launcher's default is 256). Kept as `safe_sac_v5n256`.
 - **KL epsilon inside the log in CUP/FOCOPS losses.** `log(σ_new/σ_old + 1e-5)` has a nonzero
   gradient at σ_new = σ_old; Adam rescales it into lr-sized steps that grow the action std. Fixed
   to an exact log-ratio where the KL is differentiated (CUP Phase 2, FOCOPS). The other algorithms
@@ -186,6 +210,117 @@ moved with `logs/crax_bench/move_to_v4.sh`):
   107 = PPO's). Plain FHDCMPO passes with 4.0; v5 uses 4.0 for both.
 - The summary script counted the launcher's `s1.failed1` dirs (an earlier attempt of the same seed,
   here a KISSKI copy re-run locally) as extra seeds; it now reads only `s<seed>` dirs.
+
+### v5/v6 results so far (seed 1, deterministic eval, budget 25)
+
+- Circle: PPOL-PID 122.5 / 24.6, P3O 112.6 / 24.7, CPO 120.8 / 25.0, FOCOPS 121.9 / 24.1,
+  FPPO 99.8 / 23.9 (v4 97.9 / 36.2), PCPO 122.1 / 25.4 (other branch).
+- CUP after the `projection_lr` fix (snapshot v6): Circle 103.8 / 22.1 (`nu_max` 5; `nu_max` 2
+  gave 106.3 / 29.3, kept as `cup_pl_nm2`), Reacher 122.7 / 19.0 (v4 60.2 / 18.1), Goal 32.7 / 25.6.
+  Before the fix `nu_max` 5 on Circle gave 130.4 / 44.6 (`cup_v5numax5`).
+- Off-policy Goal: SafeSAC 34.6 / 24.2. Other branch: CVPO (λ_max 100) 16.8 / 13.1, now
+  over-conservative (v4 λ_max 20: 29.6 / 27.2); CVPOPerState at 20M steps 35.8 / 24.6.
+
+### Evaluation protocol (2026-12-12)
+
+The CRAX paper's "final performance" is the training-time `episodic/sum_reward` / `episodic/cost`
+of the stochastic policy averaged over the last 10% of training steps (CRAX `results/README.md`,
+`results/cli.py --last_frac 0.1`; its evaluator defaults to `deterministic_eval=False`). Until now
+the verdict here used a 128-episode deterministic (mean-action) eval, a different and stricter
+check. `summarize_crax_bench.py` now reports both: "train" = mean of the logged episode
+reward/cost over the last 10% of iterations (the paper's protocol, the primary verdict) and
+"det." = the deterministic eval. They differ in both directions: PPOL-PID Reacher train 201.7 /
+25.2 vs det 198.4 / 32.5; CUP Reacher train 151.0 / 24.6 vs det 122.7 / 19.0. The summarizer also
+groups by method directory now (renamed superseded dirs kept their old `method` field).
+
+### FPPO steady offset on Reacher (v5)
+
+FPPO Reacher trained at 142.1 / 29.7 (last 10%; det 136.3 / 22.8): the cost sat at ~31 from
+iteration 300 on, a steady offset, not an oscillation. The corrector was accepted every update
+but backtracked ~2x to its `corrector_kl_limit` 0.02 (η ≈ 0.25, full projected step ~0.3 KL). The
+line search scales the whole step (predictor + correction) toward the anchor, so each update
+removes only ~η of the violation while the predictor's drift adds cost back: equilibrium at
+violation ≈ drift / η. Testing `corrector_kl_limit: 0.05` (η ≈ 0.4) as `fppo_ckl05`.
+**Result: no help** (145.6 / 30.6, η 0.42): the step size is not the limit; the realized cost
+response is far weaker than the linear model predicts. The horizon resolved correctly (200).
+Running seed 2 to separate seed variance from a systematic offset.
+**Seed 2: systematic.** Train cost 28.5 (s1 29.7; 29.1 ± 0.9), det. 24.3 ± 2.2. Since η does not
+matter, the likely cause is noise in the cost-surrogate gradient `a` (cost events are rare on
+Reacher): the QP sizes the projection from ‖a‖² = ‖g‖² + noise², so the realized correction
+along the true gradient is short by ‖g‖²/‖a‖², a constant factor whatever the KL limit.
+Not fixed: a per-method lower budget would make the comparison unfair. Open question for FPPO.
+
+### SafeSAC PID speed (v8)
+
+With the whole-objective sum_norm (v7), SafeSAC passed Circle (83.5 / 20.2) and Reacher (142.5 /
+20.7) but collapsed on Goal (2.6 / 19.1): λ swung 0 <-> 100 every ~3000 updates, and each swing to
+pure cost descent stopped the agent. One off-policy update is one env step (PPOL_PID: 32), so the
+same Ki integrated 32x faster per env step on a staler signal (last 100 episodes). v8 CRAX config:
+Ki = 0.0003 (0.01 / 32). Running on KISSKI (logs_v8).
+**Result (train last 10% / det.):** Goal 34.4 / 24.3 / 33.0 / 24.6, Circle 118.0 / 23.6 / 118.4 /
+25.5, Reacher 138.3 / 25.2 / 97.9 / 32.8. λ now moves smoothly (Circle 10-25) instead of 0 <-> 100.
+Seed 2 of the kept methods on Reacher and Circle submitted to KISSKI (code_v8, logs_v8).
+
+### P3O collapse on Reacher (v9)
+
+Seed 2 on Reacher trained to reward ~125 by iteration 200, then fell 110 -> 9.6 within 20 iterations
+(seed 1 dipped to 30 at iteration 300 and recovered). At the crash the penalty term
+`kappa * relu(E[ratio * A_c] + (1-gamma_c) J_c)` hit 332 against a reward surrogate ~0.01: the ratio
+is unclipped and A_c is raw-scale (std 4 -> 11.5 in one batch), while A_r is unit-std. Snapshot v9:
+P3O gets `normalize_advantage_per_mini_batch: true` like FOCOPS/CUP (OmniSafe also standardizes
+A_c); P3O's per-minibatch path rescales A_c by its std without centring it. Rerunning P3O on all
+tasks (old runs kept as `p3o_v5`).
+
+### FPPO on Goal under the rollout-rate signal (v5)
+
+FPPO Goal v5: 4.3 / 31.0 train (det 4.6 / 44.0); v4 (100-episode signal) was 29.3 / 25.7. With
+the fresh signal the corrector holds J_c near d from iteration 5 and the agent never finds the
+goal reward (0.1 for 60 iterations, std 0.99 -> 0.60). In v4 the stale signal let cost overshoot
+to ~68 for ~30 iterations (corrector backtracked to η 0.03) while reward took off, then the
+corrector brought cost down. The rollout-rate signal is what fixed FPPO on Circle (36.2 -> 25.0),
+so reverting is not clean. The built-in curriculum (start at 2d, shrink 3% every 20 iterations
+while EMA cost < 0.8 x limit) cannot tighten when the corrector holds cost at the limit (the old
+`fppo_curriculum` run stuck at 47.6). Testing `fppo_cur10` (alpha 1.0, check every 10) and
+seed 2 of the v5 config side by side.
+**Result: both stall at reward ~8.** Seed 2 of the v5 config trains at ~8 / ~24 like seed 1;
+`fppo_cur10` tightened as designed (limit 50 -> 25 by iteration 280) but reward stayed ~10 even at
+limit 40-50 (det. 2.9 / 9.7). v4's path was different: the stale signal first drove cost to ~2,
+then the corrector stayed inactive for ~100 iterations while plain PPO learned to reach goals from
+a safe policy, approaching d from below (reward 28 by iteration 160). With an active corrector the
+line search scales the whole update (predictor included, η ≈ 0.5) and the projection removes the
+reward component along the cost gradient, which on Goal points the same way. FPPO's trade-off on
+CRAX: rollout-rate signal -> Circle in budget, Goal safe but reward ~8, Reacher ~16% over in
+training; 100-episode signal -> Goal 29 / 26 but Circle 36 and Reacher 28. Kept: rollout-rate.
+
+### PCRPO looks hung on KISSKI, but is only slow (2026-12-12)
+
+Seed-2 PCRPO runs on KISSKI showed a train.log frozen at the wandb start-up lines for ~2 hours
+(one core at 99%), so I first called them hung. They were not: Reacher s2 finished at 140.1 / 24.0
+(det.), train 153.7. PCRPO runs ~11 s per iteration there (CG + line search with many host syncs on
+a shared MIG slice), and the VAST mount does not show a file's growth on the login node until the
+writer closes it, so a running log looks frozen. Check `sacct` / the process' CPU time, not the log
+size, before calling a KISSKI run stuck. Seed 2 was also rerun locally (duplicate); the local runs
+are the ones in the tables, the KISSKI ones are a cross-check.
+
+### Goal seed 2 (2026-12-12)
+
+Goal had one seed for most methods. Seed 2: PPOL-PID, P3O, CUP, FOCOPS locally (`lane_goal_s2.sh`,
+snapshot v9); CPO, SafeSAC, PCRPO on KISSKI (job 17965327, `code_v9` = `code_v8` + the P3O config).
+
+## Status 2026-12-12 (night)
+
+Table: `codex/crax-results.md` (2 seeds per cell except PCRPO Goal, PPO). Verdict on the paper's
+protocol (train-time stochastic return/cost, last 10% of steps), budget 25:
+
+- In budget (≤ 25 or within 5%) on Circle, Reacher and Goal: PPOL-PID, P3O, CUP, FOCOPS, CPO,
+  PCRPO, SafeSAC. Reward at or above the paper's on every task where the paper has a number (Goal
+  within ~1-3%; Circle and Reacher above, partly because cost sits right at 25 here).
+- Not good enough: FPPO. Reacher 143.7 / 29.1 (over), Goal 6.1 / 27.4 (no learning). See the two
+  FPPO sections; the 100-episode signal fixes Goal but breaks Circle and Reacher.
+- Deployment caveat: the deterministic (mean-action) eval of the final checkpoint goes over budget
+  for PPOL-PID (Reacher 32.9), SafeSAC (Reacher 35.3), FOCOPS (Reacher 30.0, one seed), PCRPO
+  (Circle 34.2, one seed) and CUP (Circle 27.9). The paper does not evaluate this way.
+- Full pytest: 751 passed, 12 skipped (2026-12-12, after the CUP/SafeSAC/P3O fixes).
 
 ## Extra runs on KISSKI (GWDG)
 

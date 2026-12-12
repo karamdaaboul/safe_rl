@@ -1,4 +1,4 @@
-"""CUP's projection (Phase 2) must stay close to the Phase-1 policy, not the behaviour policy."""
+"""CUP's projection (Phase 2): anchored on the Phase-1 policy, stepped at its own fixed rate."""
 
 from __future__ import annotations
 
@@ -59,3 +59,33 @@ def test_projection_with_active_constraint_moves_the_policy():
     alg._constraint_projection()
     moved = sum(float((a - b).abs().sum()) for a, b in zip(_actor_params(alg), half))
     assert moved > 0.0
+
+
+def test_projection_steps_at_its_own_rate_and_restores_the_phase1_rate():
+    """Phase 2 must not inherit Phase 1's adaptive rate (it swings 1e-5..1e-3 and made the projection
+    inert or overshooting); Phase 1's rate is put back for its next update."""
+    alg = _make_cup()
+    assert alg.projection_lr == 1e-2  # defaults to the initial learning_rate
+    alg.projection_lr = 3e-4
+    seen = []
+    step = alg.optimizer.step
+
+    def record(*args, **kwargs):
+        seen.append({g["lr"] for g in alg.optimizer.param_groups})
+        return step(*args, **kwargs)
+
+    for group in alg.optimizer.param_groups:
+        group["lr"] = 1e-5  # where the adaptive schedule had driven Phase 1
+    alg.optimizer.step = record
+    alg.nu = [1.0]
+    alg._constraint_projection()
+    assert seen and all(lrs == {3e-4} for lrs in seen)
+    assert {g["lr"] for g in alg.optimizer.param_groups} == {1e-5}
+
+
+def test_projection_lr_is_configurable():
+    policy = ActorCriticCost(
+        NUM_OBS, NUM_OBS, NUM_ACT, num_costs=1,
+        actor_kwargs={"hidden_dims": [8]}, critic_kwargs={"hidden_dims": [8]}, cost_critic_kwargs={"hidden_dims": [8]},
+    )
+    assert CUP(policy, learning_rate=1e-3, projection_lr=2e-4, cost_limits=[25.0]).projection_lr == 2e-4

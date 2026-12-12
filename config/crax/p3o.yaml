@@ -3,7 +3,7 @@
 #       --num_envs 4096 --device cuda:0 --config config/crax/p3o.yaml --cost_limits 25
 algorithm:
   class_name: P3O
-  normalize_advantage_per_mini_batch: false
+  normalize_advantage_per_mini_batch: true   # unit-std A_r and A_c (A_c is raw-scale otherwise)
   value_loss_coef: 1.0
   clip_param: 0.2
   use_clipped_value_loss: true

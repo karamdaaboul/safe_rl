@@ -177,7 +177,7 @@ class SafeSAC(SAC):
             lambda_max: Maximum Lagrangian multiplier value.
             pid_i_max: Cap on the PID integral term (anti-windup); defaults to lambda_max / 2. With
                 small kp/kd the integral is lambda itself, so this default caps lambda at half its max.
-            sum_norm: Apply sum normalization for lambda.
+            sum_norm: Divide the actor's Lagrangian ``Q_r - Σλ·Q_c`` by ``1 + Σλ`` (as PPOL_PID does).
             diff_norm: Apply diff normalization (clips to [0, 1]).
             optimizer: Optimizer name ("adam" or "adamw"), also used for the cost critics.
             weight_decay: Weight decay for the actor/critic/cost-critic optimizers.
@@ -862,6 +862,22 @@ class SafeSAC(SAC):
 
         return cost_critic_loss.item()
 
+    def _penalized_q(self, q_reward: torch.Tensor, cost_q: torch.Tensor) -> torch.Tensor:
+        """The Lagrangian the actor ascends: ``Q_r - Σλ_i·Q_ci``, divided by ``1 + Σλ_i`` under sum_norm.
+
+        sum_norm scales the whole objective, as PPOL_PID does with its advantages and as in the
+        PID-Lagrangian paper and OmniSafe: reward and cost get the weights 1/(1+λ) and λ/(1+λ), so
+        a growing λ turns the update into pure cost descent. This used to divide only the cost term,
+        which caps the cost weight at 1 (never above the reward's): when the two gradients conflict
+        the constraint cannot be enforced. On CRAX, λ then sat at lambda_max in 84% of updates on
+        PointGoal (training cost 33) and most of Reacher (cost 26-29).
+        """
+        lambda_tensor = torch.tensor(self.lambdas, device=cost_q.device, dtype=cost_q.dtype)
+        objective = q_reward - (cost_q * lambda_tensor).sum(dim=-1, keepdim=True)
+        if self.sum_norm:
+            objective = objective / (1.0 + float(sum(self.lambdas)))
+        return objective
+
     def _update_actor_and_alpha(self, obs: torch.Tensor, critic_obs: torch.Tensor | None = None) -> tuple[float, float]:
         """Update actor with the safety-augmented objective ``Q_r - α·log π - λ·Q_c``.
 
@@ -879,16 +895,7 @@ class SafeSAC(SAC):
         q_min = torch.min(q1, q2)
 
         cost_q = self.policy.evaluate_cost_q(critic_obs, actions)  # [batch, num_costs]
-        total_lambda = sum(self.lambdas)
-        lambda_tensor = torch.tensor(self.lambdas, device=self.device, dtype=cost_q.dtype)
-        cost_penalty = (cost_q * lambda_tensor).sum(dim=-1, keepdim=True)  # [batch, 1]
-
-        # sum_norm (OmniSafe-style): divide only the cost penalty by (1 + λ) so a large
-        # multiplier moderates the penalty instead of drowning the reward signal.
-        if self.sum_norm and total_lambda > 0:
-            cost_penalty = cost_penalty / (1.0 + total_lambda)
-
-        actor_loss = (self.alpha.detach() * log_prob - (q_min - cost_penalty)).mean()
+        actor_loss = (self.alpha.detach() * log_prob - self._penalized_q(q_min, cost_q)).mean()
 
         self.actor_optimizer.zero_grad()
         actor_loss.backward()

@@ -70,6 +70,7 @@ class CUP:
         nu_lr=0.01,                    # Learning rate for Lagrange multiplier
         nu_max=100.0,                  # Maximum value for nu
         delta=0.01,                    # KL divergence threshold for early stopping
+        projection_lr: float | None = None,  # Phase-2 step size; None = the initial learning_rate
         c_gamma=0.99,                  # Discount factor for cost GAE
         c_gae_lam=0.95,               # GAE lambda for costs
         # Backward compatibility
@@ -122,6 +123,11 @@ class CUP:
         self.nu_lr = nu_lr
         self.nu_max = nu_max
         self.delta = delta # KL threshold
+        # Phase 2 gets its own fixed step size. It used to inherit Phase 1's adaptive rate, which
+        # swings 1e-5..1e-3 on the Phase-1 KL: at the floor the projection barely moved (CRAX
+        # PointCircle, nu at its cap for 740 updates, cost stayed at the unconstrained 45), near the
+        # top one epoch overshot the KL bound. OmniSafe's CUP likewise uses a fixed actor rate.
+        self.projection_lr = float(learning_rate if projection_lr is None else projection_lr)
         self.c_gamma = c_gamma
         self.c_gae_lam = c_gae_lam
 
@@ -484,9 +490,6 @@ class CUP:
         Paper reference (Algorithm 1, Projection step):
             θ_{k+1} = argmin { KL(π_{θ_{k+1/2}}, π_θ) + ν * [(1-γλ)/(1-γ)] * (π_θ/π_θk) * Â^C }
         """
-        mean_constraint_loss = 0
-        mean_kl = 0
-        num_updates = 0
         early_stop_epoch = self.num_learning_epochs
 
         # Cost loss coefficient from paper: (1-γλ)/(1-γ)
@@ -498,6 +501,21 @@ class CUP:
         # on CRAX PointGoal1 that left CUP at reward ~0 with the multiplier at 0. OmniSafe's CUP
         # likewise snapshots the post-Phase-1 distribution before the projection.
         anchor = _frozen_copy(self.policy)
+
+        phase1_lrs = [group["lr"] for group in self.optimizer.param_groups]
+        for group in self.optimizer.param_groups:
+            group["lr"] = self.projection_lr
+        try:
+            return self._projection_epochs(anchor, c_loss_coef, early_stop_epoch)
+        finally:
+            for group, lr in zip(self.optimizer.param_groups, phase1_lrs):
+                group["lr"] = lr
+
+    def _projection_epochs(self, anchor, c_loss_coef, early_stop_epoch):
+        """Phase-2 epochs at ``projection_lr``, stopping once an epoch's mean KL exceeds ``delta``."""
+        mean_constraint_loss = 0
+        mean_kl = 0
+        num_updates = 0
 
         # Phase 2 update loop with early stopping based on KL divergence
         for epoch in range(self.num_learning_epochs):
