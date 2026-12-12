@@ -1,0 +1,62 @@
+# Penalized constrained reward policy optimization (Gu et al. 2024): gradient switching / projection.
+#   python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
+#       --num_envs 4096 --device cuda:0 --config config/crax/pcrpo.yaml --cost_limits 25
+algorithm:
+  class_name: PCRPO
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  entropy_coef: 0.005
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  schedule: fixed
+  desired_kl: null
+  cost_loss_coef: 1.0
+  use_clipped_cost_loss: true
+  kl_threshold: 0.01
+  cg_iters: 10
+  cg_damping: 0.1
+  ls_step: 10
+  line_search_fraction: 0.5
+  fraction_coef: 0.5
+  projection_threshold: null      # defaults to sum(cost_limits)
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+  cost_critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800             # x 4096 envs x 32 steps = 105M env steps
+  empirical_normalization: true
+  save_interval: 100
+  cost_signal: rollout_rate        # current-policy episodic cost; see OnPolicyRunner
+  experiment_name: crax_pcrpo
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_crax
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1

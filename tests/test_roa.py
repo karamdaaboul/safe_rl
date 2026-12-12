@@ -11,7 +11,7 @@ NUM_OBS = NUM_PROP + NUM_PRIV + HIST_LEN * HIST_DIM
 
 
 def _make_policy(**overrides):
-    from safe_rl.modules import ActorCriticROA
+    from safe_rl.models import ActorCriticROA
 
     kwargs = dict(
         num_prop=NUM_PROP,
@@ -33,21 +33,21 @@ def _grad_norm(module):
 
 @pytest.mark.parametrize("hist_len", [10, 20, 50])
 def test_history_encoder_output_shape(hist_len):
-    from safe_rl.modules import StateHistoryEncoder
+    from safe_rl.models import StateHistoryEncoder
 
     encoder = StateHistoryEncoder(HIST_DIM, hist_len, 8)
     assert encoder(torch.randn(4, hist_len, HIST_DIM)).shape == (4, 8)
 
 
 def test_history_encoder_rejects_unsupported_length():
-    from safe_rl.modules import StateHistoryEncoder
+    from safe_rl.models import StateHistoryEncoder
 
     with pytest.raises(ValueError):
         StateHistoryEncoder(HIST_DIM, 7, 8)
 
 
 def test_rejects_mismatched_obs_width():
-    from safe_rl.modules import ActorCriticROA
+    from safe_rl.models import ActorCriticROA
 
     with pytest.raises(ValueError):
         ActorCriticROA(NUM_OBS + 1, 7, NUM_ACTIONS, num_prop=NUM_PROP, num_priv=NUM_PRIV, hist_len=10, hist_dim=5)
@@ -191,7 +191,7 @@ def test_priv_reg_coef_schedule_ramps_linearly():
 
 def test_roa_cfg_validation():
     from safe_rl.algorithms import PPO
-    from safe_rl.modules import ActorCritic
+    from safe_rl.models import ActorCritic
 
     with pytest.raises(ValueError, match="history encoder"):
         PPO(ActorCritic(NUM_OBS, 7, NUM_ACTIONS), roa_cfg={})
@@ -214,7 +214,7 @@ def test_roa_extra_state_round_trip():
 
 def test_plain_ppo_has_no_roa_state():
     from safe_rl.algorithms import PPO
-    from safe_rl.modules import ActorCritic
+    from safe_rl.models import ActorCritic
 
     ppo = PPO(ActorCritic(NUM_OBS, 7, NUM_ACTIONS))
     assert ppo.roa_optimizer is None and ppo.roa_adaptation_interval == 0 and ppo.extra_state_dict() == {}
@@ -260,7 +260,7 @@ class _ROAStubEnv:
 
 
 def test_wrapper_composes_actor_observation():
-    from safe_rl.envs.roa_obs_wrapper import ROAObsWrapper
+    from safe_rl.env.wrappers.roa_obs_wrapper import ROAObsWrapper
 
     env = _ROAStubEnv()
     wrapped = ROAObsWrapper(env)
@@ -279,7 +279,7 @@ def test_wrapper_composes_actor_observation():
 
 
 def test_wrapper_requires_roa_groups():
-    from safe_rl.envs.roa_obs_wrapper import ROAObsWrapper
+    from safe_rl.env.wrappers.roa_obs_wrapper import ROAObsWrapper
 
     with pytest.raises(ValueError, match="priv"):
         ROAObsWrapper(_ROAStubEnv(with_roa_groups=False))

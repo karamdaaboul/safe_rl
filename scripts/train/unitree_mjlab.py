@@ -10,7 +10,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-
 def _add_unitree_repo_to_path() -> None:
     explicit_repo = os.environ.get("UNITREE_RL_MJLAB_PATH")
     candidates = [explicit_repo] if explicit_repo else []
@@ -32,20 +31,40 @@ _add_unitree_repo_to_path()
 # Import mjlab before torch: mjlab transitively loads libicui18n.so.78, which
 # needs CXXABI_1.3.15 from the conda env's newer libstdc++. If torch imports
 # first, it pins the host's older libstdc++ and later mjlab imports fail.
+import mjlab  # noqa: E402
 import mjlab.tasks  # noqa: E402,F401
-import src.tasks  # noqa: E402,F401
-import yaml  # noqa: E402
-from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg  # noqa: E402
-from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg  # noqa: E402
+from mjlab.envs import ManagerBasedRlEnvCfg  # noqa: E402
+from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, list_tasks  # noqa: E402
 from mjlab.tasks.tracking.mdp import MotionCommandCfg  # noqa: E402
 from mjlab.utils.gpu import select_gpus  # noqa: E402
 from mjlab.utils.torch import configure_torch_backends  # noqa: E402
 from mjlab.utils.wrappers import VideoRecorder  # noqa: E402
 
-from safe_rl.envs import make_env  # noqa: E402
-from safe_rl.runners import OffPolicyRunner, OnPolicyRunner  # noqa: E402
+# The unitree_rl_mjlab fork is an OPTIONAL task source (Ant-*, Unitree-*). Its
+# package walk imports every task module, so one broken/in-progress task package
+# there used to abort every run — including runs on tasks that come from mjlab
+# itself (e.g. Mjlab-Lift-Cube-Yam). Warn and continue instead: any task that
+# failed to register simply won't appear in list_tasks(), and the --env_id check
+# in main() then reports it clearly, naming what IS available.
+try:
+    import src.tasks  # noqa: E402,F401
+except Exception as exc:  # noqa: BLE001
+    print(
+        f"[WARN] unitree_rl_mjlab task registration failed ({type(exc).__name__}: {exc}).\n"
+        "[WARN] Continuing with mjlab's built-in tasks only; Ant-*/Unitree-* ids will be unavailable.",
+        file=sys.stderr,
+    )
 
-OFF_POLICY_ALGORITHMS = {"SAC", "TD3", "SafeSAC", "FastSAC", "FastTD3"}
+import torch  # noqa: E402
+import yaml  # noqa: E402
+
+from safe_rl.env import make_env  # noqa: E402
+from safe_rl.env.mjlab_tasks import register_all as _register_safe_rl_mjlab_tasks  # noqa: E402
+from safe_rl.runners import OffPolicyRunner, OnPolicyRunner  # noqa: E402
+from safe_rl.runners.registry import OFF_POLICY_ALGORITHMS  # noqa: E402
+
+# safe_rl-owned mjlab task variants (e.g. Mjlab-Lift-Cube-Yam-Grasp).
+_register_safe_rl_mjlab_tasks()
 
 
 @dataclass
@@ -74,11 +93,17 @@ class OnPolicyRunnerCfg:
     num_steps_per_env: int = 24
     save_interval: int = 50
     empirical_normalization: bool = False
+    bootstrap_final_observations: bool = False
     logger: str = "tensorboard"
     wandb_project: str = "safe_rl"
     wandb_entity: str | None = None
     wandb_dir: str | None = None
     run_name: str = ""
+    # Optional wandb tags, so mjlab runs can be filtered in the UI the same way the
+    # ManiSkill ones are. This dataclass REJECTS unknown keys (asdict(Cfg(**runner_cfg))
+    # raises TypeError), so a config carrying `wandb_tags` kills the run at startup
+    # unless the field exists here. Defaults to None -> no tags, as before.
+    wandb_tags: list[str] | None = None
 
 
 class _YamlDumper(yaml.SafeDumper):
@@ -204,7 +229,7 @@ def load_safe_rl_yaml(config_path: str) -> tuple[dict[str, Any], int, str, str]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Train Unitree mjlab tasks with safe_rl.")
-    parser.add_argument("task_id", type=str, help="Registered mjlab task id, e.g. Unitree-Go2-Flat.")
+    parser.add_argument("--env_id", type=str, required=True, help="Registered mjlab task id, e.g. Unitree-Go2-Flat.")
     parser.add_argument(
         "--config",
         type=str,
@@ -222,7 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--enable_nan_guard", action="store_true")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--log_dir", type=str, default="logs/safe_rl", help="Root directory for logs.")
-    parser.add_argument("--logger", type=str, default="tensorboard", choices=["tensorboard", "wandb", "neptune"])
+    parser.add_argument("--logger", type=str, default="tensorboard", choices=["tensorboard", "wandb"])
     parser.add_argument("--wandb_project", type=str, default="safe_rl")
     parser.add_argument("--wandb_entity", type=str, default=None)
     parser.add_argument("--experiment_name", type=str, default=None)
@@ -238,7 +263,56 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--entropy_coef", type=float, default=None)
     parser.add_argument("--max_grad_norm", type=float, default=None)
     parser.add_argument("--num_steps_per_env", type=int, default=None)
+    parser.add_argument(
+        "--bounded_actions",
+        action="store_true",
+        help="SAC only: bound the stochastic actor per-joint to soft joint limits "
+        "(a = b + c*tanh(x) with the -sum log c_j correction), sourcing bounds from the "
+        "mjlab action manager. Improves initial exploration calibration.",
+    )
     return parser
+
+
+def compute_joint_action_bounds(vec_env: Any) -> tuple[list[float], list[float]]:
+    """Per-joint policy-output bounds from the mjlab action manager's soft joint limits.
+
+    For each joint controlled by a position action term: r±_j = |q^{min/max}_j - q0_j|
+    (soft limits vs default pose), and the policy-output bounds are a_min = -r-_j/s_j,
+    a_max = +r+_j/s_j where s_j is the per-joint action scale. So that after the env's
+    a^pt = s*a + b_e (b_e = default pose) the joint stays within its soft limits. Terms
+    that are not joint-position (no default pose / limits) fall back to [-1, 1].
+    """
+    mj_env = getattr(vec_env, "unwrapped", vec_env)
+    action_manager = mj_env.action_manager
+    lows: list[float] = []
+    highs: list[float] = []
+    for name in action_manager.active_terms:
+        term = action_manager.get_term(name)
+        entity = getattr(term, "_entity", None)
+        ids = getattr(term, "_target_ids", None)
+        default_pos = getattr(getattr(entity, "data", None), "default_joint_pos", None)
+        soft_limits = getattr(getattr(entity, "data", None), "soft_joint_pos_limits", None)
+        if entity is None or ids is None or default_pos is None or soft_limits is None:
+            dim = term.action_dim
+            print(f"[INFO] bounded_actions: term '{name}' not joint-position; using [-1, 1] x{dim}")
+            lows.extend([-1.0] * dim)
+            highs.extend([1.0] * dim)
+            continue
+        q0 = default_pos[0, ids]
+        lims = soft_limits[0, ids]
+        r_minus = (lims[:, 0] - q0).abs()
+        r_plus = (lims[:, 1] - q0).abs()
+        scale = term.scale
+        scale_t = scale if torch.is_tensor(scale) else torch.full_like(q0, float(scale))
+        if scale_t.dim() > 1:  # [num_envs, dim] -> per-joint
+            scale_t = scale_t[0]
+        a_min = -r_minus / scale_t
+        a_max = r_plus / scale_t
+        lows.extend(a_min.cpu().tolist())
+        highs.extend(a_max.cpu().tolist())
+        print(f"[INFO] bounded_actions: term '{name}' ({len(q0)} joints) "
+              f"a_min∈[{a_min.min():.3f},{a_min.max():.3f}] a_max∈[{a_max.min():.3f},{a_max.max():.3f}]")
+    return lows, highs
 
 
 def resolve_gpu_ids(gpu_ids: list[str], device: str) -> list[int] | str | None:
@@ -298,7 +372,15 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
         print(f"[INFO] Training with safe_rl on task={task_id}, device={device}, seed={seed}")
         print(f"[INFO] Logging experiment in directory: {log_dir}")
 
-    env = ManagerBasedRlEnv(cfg=env_cfg, device=device, render_mode="rgb_array" if args.video else None)
+    # Build the env matching the cfg type: a ManagerBasedSafeRlEnvCfg (a config
+    # that carries a cost cfg) yields a ManagerBasedSafeRlEnv with the cost
+    # manager active. cost_limits live on the cost manager (env.cost_limits) and
+    # the VecEnv wrapper reads them from there.
+    from src.envs import build_env
+
+    env = build_env(env_cfg, device, render_mode="rgb_array" if args.video else None)
+    if getattr(env, "cost_limits", None) is not None:
+        print(f"[INFO] cost_limits from cost manager: {env.cost_limits}")
     if args.video and rank == 0:
         env = VideoRecorder(
             env,
@@ -325,9 +407,38 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
         runner_class_name = "OnPolicyRunner"
         max_iterations = agent_cfg.max_iterations
 
+    # Optional CLF-RL reward shaping: wrap the env when the YAML config carries a
+    # top-level `clf:` block. This shapes rewards at the env boundary and needs no
+    # algorithm changes (works with plain PPO).
+    clf_cfg = None
+    if args.config is not None:
+        with open(args.config, encoding="utf-8") as clf_file:
+            clf_cfg = (yaml.safe_load(clf_file) or {}).get("clf")
+    if clf_cfg is not None:
+        from safe_rl.env import CLFRewardWrapper
+
+        if rank == 0:
+            print(f"[INFO] Wrapping env with CLFRewardWrapper (outputs={clf_cfg.get('outputs', 'default')})")
+        vec_env = CLFRewardWrapper(vec_env, clf_cfg)
+
     # The runners pop class_name and inject derived sizes; save the config as given so the run can be reloaded.
     saved_train_cfg = deepcopy(train_cfg)
     alg_name = train_cfg["algorithm"].get("class_name", "PPO")
+
+    # Optional per-joint bounded action scaling for the SAC stochastic actor.
+    if args.bounded_actions:
+        policy_cfg = train_cfg.get("policy", {})
+        if policy_cfg.get("class_name") == "SACActorCritic" and policy_cfg.get("actor_type", "stochastic") == "stochastic":
+            lows, highs = compute_joint_action_bounds(vec_env)
+            actor_kwargs = dict(policy_cfg.get("actor_kwargs") or {})
+            actor_kwargs["action_low"] = lows
+            actor_kwargs["action_high"] = highs
+            policy_cfg["actor_kwargs"] = actor_kwargs
+            if rank == 0:
+                print(f"[INFO] bounded_actions: injected per-joint bounds for {len(lows)} actions into the SAC actor")
+        elif rank == 0:
+            print(f"[INFO] --bounded_actions ignored: policy is {policy_cfg.get('class_name')} (SAC stochastic actor only)")
+
     if runner_class_name == "OffPolicyRunner" or alg_name in OFF_POLICY_ALGORITHMS:
         if rank == 0:
             print(f"[INFO] Using OffPolicyRunner for algorithm: {alg_name}")
@@ -337,7 +448,9 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
             print(f"[INFO] Using OnPolicyRunner for algorithm: {alg_name}")
         runner = OnPolicyRunner(vec_env, train_cfg, log_dir=str(log_dir), device=device)
     runner.add_git_repo_to_log(__file__)
-    runner.add_git_repo_to_log(src.tasks.__file__)
+    # Only snapshot the unitree fork's git state when it actually imported.
+    if "src.tasks" in sys.modules:
+        runner.add_git_repo_to_log(sys.modules["src.tasks"].__file__)
 
     if args.checkpoint:
         checkpoint_path = Path(args.checkpoint).expanduser().resolve()
@@ -394,10 +507,10 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
-    if args.task_id not in list_tasks():
-        raise ValueError(f"Unknown task_id '{args.task_id}'. Run with one of: {', '.join(list_tasks())}")
+    if args.env_id not in list_tasks():
+        raise ValueError(f"Unknown env_id '{args.env_id}'. Run with one of: {', '.join(list_tasks())}")
 
-    launch_training(args.task_id, args)
+    launch_training(args.env_id, args)
 
 
 if __name__ == "__main__":

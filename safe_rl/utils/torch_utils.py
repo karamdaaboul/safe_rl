@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import torch
 from collections.abc import Iterable, Sequence
+
+import torch
 
 
 def conjugate_gradients(

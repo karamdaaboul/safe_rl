@@ -3,12 +3,12 @@ from __future__ import annotations
 import os
 import statistics
 import time
-import torch
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, Any
 
-import safe_rl
+import torch
 
+import safe_rl
 from .utils import store_code_state
 
 if TYPE_CHECKING:
@@ -67,9 +67,12 @@ class Logger:
         self.logger_type = "tensorboard"
         self._init_writer(env_cfg)
 
+        # Store code state on init
         self._store_code_state()
 
+    # ------------------------------------------------------------------
     # Public API
+    # ------------------------------------------------------------------
 
     def process_env_step(
         self,
@@ -108,6 +111,17 @@ class Logger:
             self.cur_reward_sum[new_ids] = 0
             self.cur_episode_length[new_ids] = 0
 
+    def _collection_size(self, collection_size: int | None, num_iters: int) -> int:
+        """Environment steps in a logging window.
+
+        Falls back to ``num_steps_per_env * num_envs * num_iters``, which assumes one
+        simulator step per agent step. That assumption breaks under action repeat, so
+        runners that know the true count pass it explicitly.
+        """
+        if collection_size is not None:
+            return collection_size
+        return int(self.runner_cfg.get("num_steps_per_env", 1)) * self.num_envs * num_iters
+
     def log(
         self,
         it: int,
@@ -119,28 +133,36 @@ class Logger:
         width: int = 80,
         pad: int = 40,
         num_iters: int = 1,
+        collection_size: int | None = None,
     ) -> None:
         """Write metrics to the external logger and print console output.
 
         ``collect_time`` / ``learn_time`` may cover ``num_iters`` iterations when the
         caller batches logging over a window; the step count and FPS are scaled
         accordingly so they reflect the whole window.
+
+        Args:
+            collection_size: Environment steps covered by this window. Pass this
+                whenever the runner knows the true count — with action repeat one
+                agent step is several simulator steps, and the
+                ``num_steps_per_env * num_envs`` assumption below under-reports the
+                budget by that factor. Defaults to that assumption.
         """
         if self.log_dir is None:
             return
 
-        # Timing
+        # -- Timing ----------------------------------------------------------
         iteration_time = collect_time + learn_time
         self.tot_time += iteration_time
-        num_steps_per_env = int(self.runner_cfg.get("num_steps_per_env", 1))
-        collection_size = num_steps_per_env * self.num_envs * num_iters
+        collection_size = self._collection_size(collection_size, num_iters)
         self.tot_timesteps += collection_size
         fps = int(collection_size / max(iteration_time, 1e-6))
 
-        # Episode extras
+        # -- Episode extras --------------------------------------------------
         extras_string = ""
         if self.ep_infos:
-            for key in self.ep_infos[0]:
+            # Union, not ep_infos[0]: metrics logged only on episode end would be dropped.
+            for key in dict.fromkeys(k for ep_info in self.ep_infos for k in ep_info):
                 infotensor = torch.tensor([], device=self.device)
                 for ep_info in self.ep_infos:
                     if key not in ep_info:
@@ -160,7 +182,7 @@ class Logger:
                             self.writer.add_scalar(f"Episode/{key}", value, it)
                     extras_string += f"""{f"Mean episode {key}:":>{pad}} {value:.4f}\n"""
 
-        # Scalar logging (convention-based routing)
+        # -- Scalar logging (convention-based routing) -----------------------
         if self.writer is not None:
             for key, value in loss_dict.items():
                 if isinstance(value, torch.Tensor):
@@ -189,9 +211,10 @@ class Logger:
                     mean_cost = statistics.mean(costbuffer)
                     self.writer.add_scalar(f"Train/episode_cost_{cost_idx}", mean_cost, it)
 
-        # Console output
+        # -- Console output --------------------------------------------------
         self._print_console(it, start_it, total_it, collect_time, learn_time, fps, loss_dict, extras_string, width, pad)
 
+        # -- Clear episode infos for next iteration --------------------------
         self.ep_infos.clear()
 
     def save_model(self, path: str, it: int) -> None:
@@ -199,7 +222,9 @@ class Logger:
         if self.writer is not None and self.logger_type == "wandb":
             self.writer.save_model(path, it)
 
+    # ------------------------------------------------------------------
     # Private helpers
+    # ------------------------------------------------------------------
 
     def _route_key(self, key: str) -> str:
         """Map a metric key to a TensorBoard tag by convention.
@@ -209,7 +234,14 @@ class Logger:
             - ``lambda_*``      -> ``SafeRL/<key>``
             - ``alpha``         -> ``SafeRL/alpha``
             - ``noise_std``     -> ``Policy/mean_noise_std``
+            - ``replay_*``      -> ``Replay/<suffix>``
+            - ``critic_cost_*`` -> ``critic/cost_<suffix>``
+            - ``eval_*``        -> ``Eval/<suffix>``    (periodic deterministic evaluation)
             - everything else   -> ``Train/<key>``
+
+        The cost-critic rule is deliberately narrow (``critic_cost_`` rather than
+        ``critic_``): REPPO logs ``critic_grad_norm``, which has always been a ``Train/`` tag,
+        and a blanket prefix rule would silently relocate it on existing dashboards.
         """
         if key.endswith("_loss"):
             return f"Loss/{key[:-5]}"
@@ -217,6 +249,12 @@ class Logger:
             return f"SafeRL/{key}"
         if key == "noise_std":
             return "Policy/mean_noise_std"
+        if key.startswith("critic_cost_"):
+            return f"critic/{key[len('critic_'):]}"
+        if key.startswith("replay_"):
+            return f"Replay/{key[len('replay_'):]}"
+        if key.startswith("eval_"):
+            return f"Eval/{key[len('eval_'):]}"
         return f"Train/{key}"
 
     def _init_writer(self, env_cfg: dict | object) -> None:

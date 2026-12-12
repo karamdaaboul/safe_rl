@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "safe-rl-lib"
-version = "1.0.0"
-keywords = ["reinforcement-learning", "isaac", "leggedrobotics", "rl-pytorch", "safe-rl"]
+version = "2.0.0"
+keywords = ["reinforcement-learning", "safe-rl", "constrained-rl", "rl-pytorch", "isaac", "leggedrobotics"]
 maintainers = [
   { name="Clemens Schwarke", email="cschwarke@ethz.ch" },
   { name="Mayank Mittal", email="mittalma@ethz.ch" },
@@ -16,7 +16,7 @@ authors = [
   { name="Nikita Rudin", email="rudinn@ethz.ch" },
   { name="David Hoeller", email="holler.david78@gmail.com" },
 ]
-description = "Fast and simple RL algorithms implemented in PyTorch"
+description = "Safe (constrained) reinforcement learning algorithms in PyTorch, structured after rsl_rl"
 readme = { file = "README.md", content-type = "text/markdown"}
 license = { text = "BSD-3-Clause" }
 
@@ -48,6 +48,11 @@ tensorboard = [
 safety-gymnasium = [
     "safety-gymnasium",
 ]
+crax = [
+    "crax-bench",
+    "jax[cuda12]",
+    "gymnasium",
+]
 wandb = [
     "tensorboard",
     "wandb",
@@ -56,8 +61,11 @@ wandb = [
 where = ["."]
 include = ["safe_rl*"]
 
-[tool.setuptools.package-data]
-"safe_rl" = ["config/*", "licenses/*"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: long-running end-to-end checks (seeded training smoke runs)",
+]
 
 [tool.isort]
 

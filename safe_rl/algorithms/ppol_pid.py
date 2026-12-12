@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from collections import deque
+
 import torch
 import torch.nn as nn
-from collections import deque
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Dict, Any, Tuple
 
 from safe_rl.algorithms.ppo import PPO
-from safe_rl.modules import ActorCritic
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
 
 
@@ -33,12 +34,11 @@ class PPOL_PID(PPO):
     - PID output directly sets lambda (not accumulated)
     - Normalized surrogate: (adv_r - λ * adv_c) / (1 + λ)
     """
-
-    policy: ActorCritic
+    policy: ActorCriticCost
 
     def __init__(
         self,
-        policy: ActorCritic,
+        policy: ActorCriticCost,
         num_learning_epochs: int = 1,
         num_mini_batches: int = 1,
         clip_param: float = 0.2,
@@ -131,8 +131,16 @@ class PPOL_PID(PPO):
         # EMA-smoothed cost for derivative calculation
         self.cost_ema = [0.0] * self.num_costs
         # Delay queue for derivative calculation
-        self.cost_delay_queue: List[deque] = [deque([0.0], maxlen=pid_d_delay) for _ in range(self.num_costs)]
+        self.cost_delay_queue: List[deque] = [
+            deque([0.0], maxlen=pid_d_delay) for _ in range(self.num_costs)
+        ]
 
+        print(f"PPOL-PID initialized with {self.num_costs} cost constraints (OmniSafe-style)")
+        print(f"PID gains: Kp={self.kp}, Ki={self.ki}, Kd={self.kd}")
+        print(f"EMA alphas: P={self.pid_delta_p_ema_alpha}, D={self.pid_delta_d_ema_alpha}, delay={self.pid_d_delay}")
+        print(f"Initial lambdas: {self.lambdas}")
+
+        # Validate cost critic
         self._validate_and_fix_cost_critic()
 
         # CMDP transition replaces PPO's plain RolloutStorage.Transition. The
@@ -153,26 +161,19 @@ class PPOL_PID(PPO):
         # runner also reads self.intrinsic_rewards, which PPOL-PID never populates).
         self.intrinsic_rewards = None
 
-    def init_storage(
-        self,
-        training_type: str,
-        num_envs: int,
-        num_transitions_per_env: int,
-        actor_obs_shape: Tuple,
-        critic_obs_shape: Tuple,
-        action_shape: Tuple,
-    ) -> None:
+    def init_storage(self, training_type: str, num_envs: int, num_transitions_per_env: int,
+                     actor_obs_shape: Tuple, critic_obs_shape: Tuple, action_shape: Tuple) -> None:
         cost_shape = (self.num_costs,) if self.num_costs > 1 else None
         self.storage = RolloutStorageCMDP(
-            num_envs,
-            num_transitions_per_env,
-            actor_obs_shape,
-            critic_obs_shape,
-            action_shape,
-            training_type=training_type,
-            cost_shape=cost_shape,
-            device=self.device,
+            num_envs, num_transitions_per_env, actor_obs_shape, critic_obs_shape, action_shape,
+            training_type=training_type, cost_shape=cost_shape, device=self.device
         )
+
+    def test_mode(self) -> None:
+        self.policy.eval()
+
+    def train_mode(self) -> None:
+        self.policy.train()
 
     def act(self, obs: torch.Tensor, critic_obs: torch.Tensor) -> torch.Tensor:
         # Reuse PPO.act for actions/value/log-prob/obs bookkeeping, then add the
@@ -189,7 +190,7 @@ class PPOL_PID(PPO):
             self.learning_rate = min(1e-2, self.learning_rate * 1.5)
 
         for param_group in self.optimizer.param_groups:
-            param_group["lr"] = self.learning_rate
+            param_group['lr'] = self.learning_rate
 
     def update_lagrangian_multipliers(self, current_costs: List[torch.Tensor]) -> None:
         """
@@ -207,6 +208,7 @@ class PPOL_PID(PPO):
         - pid_d: Delayed difference of EMA-smoothed costs (derivative term)
         """
         for cost_idx in range(self.num_costs):
+            # Get current cost value
             if isinstance(current_costs[cost_idx], torch.Tensor):
                 current_cost = float(current_costs[cost_idx].item())
             else:
@@ -217,17 +219,18 @@ class PPOL_PID(PPO):
             # Calculate error (delta): positive means violation
             delta = current_cost - cost_limit
 
-            # Integral term (I)
+            # === Integral term (I) ===
             # Accumulate Ki * delta directly (OmniSafe style)
             self.pid_i[cost_idx] = max(0.0, self.pid_i[cost_idx] + delta * self.ki)
+            # Apply diff_norm clipping if enabled
             if self.diff_norm:
                 self.pid_i[cost_idx] = max(0.0, min(1.0, self.pid_i[cost_idx]))
 
-            # Proportional term (P) with EMA smoothing
+            # === Proportional term (P) with EMA smoothing ===
             alpha_p = self.pid_delta_p_ema_alpha
             self.delta_p[cost_idx] = alpha_p * self.delta_p[cost_idx] + (1 - alpha_p) * delta
 
-            # Derivative term (D) with EMA smoothing and delay
+            # === Derivative term (D) with EMA smoothing and delay ===
             alpha_d = self.pid_delta_d_ema_alpha
             self.cost_ema[cost_idx] = alpha_d * self.cost_ema[cost_idx] + (1 - alpha_d) * current_cost
 
@@ -237,7 +240,7 @@ class PPOL_PID(PPO):
             else:
                 pid_d = 0.0
 
-            # Compute PID output (this IS the new lambda, not added to it)
+            # === Compute PID output (this IS the new lambda, not added to it) ===
             pid_output = self.kp * self.delta_p[cost_idx] + self.pid_i[cost_idx] + self.kd * pid_d
 
             # Apply constraints
@@ -254,45 +257,34 @@ class PPOL_PID(PPO):
             # Update delay queue for next iteration
             self.cost_delay_queue[cost_idx].append(self.cost_ema[cost_idx])
 
-    def _update_policy(
-        self, batch: Tuple, current_costs: Optional[List[torch.Tensor]] = None
-    ) -> Tuple[float, float, float]:
+    def _update_policy(self, batch: Tuple, current_costs: Optional[List[torch.Tensor]] = None) -> Tuple[float, float, float]:
         """
         PPO policy update with Lagrangian constraint handling (OmniSafe-style).
 
         Uses normalized surrogate advantage: (adv_r - λ * adv_c) / (1 + λ)
         This prevents the cost term from completely dominating when λ is large.
         """
-        (
-            obs_batch,
-            critic_obs_batch,
-            actions_batch,
-            target_values_batch,
-            advantages_batch,
-            returns_batch,
-            target_cost_values_batch,
-            cost_advantages_batch,
-            returns_cost_batch,
-            old_actions_log_prob_batch,
-            old_mu_batch,
-            old_sigma_batch,
-            hid_states_batch,
-            masks_batch,
-            rnd_state_batch,
-        ) = batch
+        (obs_batch, critic_obs_batch, actions_batch, target_values_batch,
+         advantages_batch, returns_batch, target_cost_values_batch, cost_advantages_batch,
+         returns_cost_batch, old_actions_log_prob_batch,
+         old_mu_batch, old_sigma_batch, hid_states_batch, masks_batch, rnd_state_batch) = batch
 
+        # Normalize advantages per mini-batch if enabled
         if self.normalize_advantage_per_mini_batch:
             with torch.no_grad():
                 advantages_batch = (advantages_batch - advantages_batch.mean()) / (advantages_batch.std() + 1e-8)
                 for cost_idx in range(self.num_costs):
                     cost_advantages_batch[:, cost_idx] = (
-                        cost_advantages_batch[:, cost_idx] - cost_advantages_batch[:, cost_idx].mean()
-                    ) / (cost_advantages_batch[:, cost_idx].std() + 1e-8)
+                        (cost_advantages_batch[:, cost_idx] - cost_advantages_batch[:, cost_idx].mean())
+                        / (cost_advantages_batch[:, cost_idx].std() + 1e-8)
+                    )
 
         # Forward pass
         self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
         actions_log_prob_batch = self.policy.get_actions_log_prob(actions_batch)
-        value_batch = self.policy.evaluate(critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
+        value_batch = self.policy.evaluate(
+            critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1]
+        )
         cost_value_batch_all = self.policy.evaluate_cost(
             critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1]
         )
@@ -314,15 +306,17 @@ class PPOL_PID(PPO):
                 kl_mean = torch.mean(kl)
                 self._adjust_learning_rate(kl_mean)
 
+        # Importance sampling ratio
         ratio = torch.exp(actions_log_prob_batch - torch.squeeze(old_actions_log_prob_batch))
 
-        # OmniSafe-style normalized surrogate computation
+        # === OmniSafe-style normalized surrogate computation ===
         # Compute combined advantage: (adv_r - λ * adv_c) / (1 + λ)
         # This is the key difference from standard PPO-Lagrangian
 
         # Sum of Lagrangian multipliers for normalization
         total_lambda = sum(self.lambdas)
 
+        # Compute weighted cost advantage
         weighted_cost_advantage = torch.zeros_like(torch.squeeze(advantages_batch))
         for cost_idx in range(self.num_costs):
             cost_advantage = torch.squeeze(cost_advantages_batch[:, cost_idx])
@@ -334,7 +328,9 @@ class PPOL_PID(PPO):
 
         # PPO clipped surrogate with normalized advantage
         surrogate = -combined_advantage * ratio
-        surrogate_clipped = -combined_advantage * torch.clamp(ratio, 1.0 - self.clip_param, 1.0 + self.clip_param)
+        surrogate_clipped = -combined_advantage * torch.clamp(
+            ratio, 1.0 - self.clip_param, 1.0 + self.clip_param
+        )
         surrogate_loss = torch.max(surrogate, surrogate_clipped).mean()
 
         # Policy loss is just the normalized surrogate (no separate constraint term needed)
@@ -350,10 +346,12 @@ class PPOL_PID(PPO):
             value_loss = torch.max(value_losses, value_losses_clipped).mean()
         else:
             value_loss = (returns_batch - value_batch).pow(2).mean()
-
+        
         # Cost value function losses
         if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss":
-            cost_losses_all = self.policy.cost_critic.loss(self.policy._cost_logits, returns_cost_batch).mean(dim=0)
+            cost_losses_all = self.policy.cost_critic.loss(
+                self.policy._cost_logits, returns_cost_batch
+            ).mean(dim=0)
         elif self.use_clipped_cost_loss:
             cost_clipped = target_cost_values_batch + (cost_value_batch_all - target_cost_values_batch).clamp(
                 -self.clip_param, self.clip_param
@@ -366,13 +364,17 @@ class PPOL_PID(PPO):
 
         total_cost_critic_loss = self.cost_loss_coef * cost_losses_all.sum()
 
+        # Total loss
         critic_loss = self.value_loss_coef * value_loss
         total_loss = policy_loss + critic_loss + total_cost_critic_loss - self.entropy_coef * entropy_batch.mean()
 
+        # Optimization step
         self.optimizer.zero_grad()
         total_loss.backward()
         nn.utils.clip_grad_norm_(self.policy.parameters(), self.max_grad_norm)
         self.optimizer.step()
+
+        # Don't update Lagrangian multipliers here - moved to update() method to avoid too frequent updates
 
         return value_loss.item(), total_cost_critic_loss.item(), surrogate_loss.item()
 
@@ -421,14 +423,13 @@ class PPOL_PID(PPO):
 
         return loss_dict
 
-    def process_env_step(
-        self, rewards: torch.Tensor, costs: torch.Tensor, dones: torch.Tensor, infos: Dict[str, Any]
-    ) -> None:
+    def process_env_step(self, rewards: torch.Tensor, costs: torch.Tensor,
+                         dones: torch.Tensor, infos: Dict[str, Any]) -> None:
         """Process environment step with costs."""
         self.transition.rewards = rewards.clone()
         self.transition.costs = self._format_costs_tensor(costs)
         self.transition.dones = dones
-
+        
         # Bootstrapping on timeouts
         if "time_outs" in infos:
             self.transition.rewards += self.gamma * torch.squeeze(
@@ -436,7 +437,7 @@ class PPOL_PID(PPO):
             )
             timeout_mask = infos["time_outs"].unsqueeze(1).to(self.device)
             timeout_mask = timeout_mask.expand(-1, self.num_costs)
-
+            
             if self.transition.cost_values is not None:
                 cost_bootstrap = self.gamma * self.transition.cost_values * timeout_mask
                 self.transition.costs += cost_bootstrap
@@ -449,13 +450,13 @@ class PPOL_PID(PPO):
         """Format costs tensor to have shape (batch_size, num_costs)."""
         if isinstance(costs, list):
             return torch.stack([cost.clone() for cost in costs], dim=1)
-
+        
         if costs.dim() == 1:
             if self.num_costs == 1:
                 return costs.unsqueeze(1).clone()
             else:
                 return costs.unsqueeze(1).expand(-1, self.num_costs).clone()
-
+        
         return costs.clone()
 
     def compute_returns(self, last_critic_obs: torch.Tensor) -> None:
@@ -467,7 +468,8 @@ class PPOL_PID(PPO):
         """Compute GAE returns for costs."""
         last_cost_values = self.policy.evaluate_cost(last_critic_obs).detach()
         self.storage.compute_cost_returns(
-            last_cost_values, self.gamma, self.lam, normalize_cost_advantage=not self.normalize_advantage_per_mini_batch
+            last_cost_values, self.gamma, self.lam, 
+            normalize_cost_advantage=not self.normalize_advantage_per_mini_batch
         )
 
     def get_penalty_info(self) -> Dict[str, Any]:
@@ -479,9 +481,11 @@ class PPOL_PID(PPO):
             # Convert lists to scalars for logging (compatible with P3O interface)
             "kappa": torch.tensor(self.lambdas).mean().item(),  # Use lambda as "kappa" for logging compatibility
             "cost_limit": torch.tensor(self.cost_limits).mean().item(),
+
             # Original lists for detailed analysis
             "kappa_list": self.lambdas,  # Lambdas mapped to kappa_list for logging compatibility
             "cost_limits": self.cost_limits,
+
             # PPOL-PID specific information
             "lambda_mean": torch.tensor(self.lambdas).mean().item(),
             "lambda_max": max(self.lambdas),
@@ -495,8 +499,8 @@ class PPOL_PID(PPO):
 
     def _validate_and_fix_cost_critic(self) -> None:
         """Validate cost critic output dimensions."""
-        if not hasattr(self.policy, "cost_critic"):
-            raise ValueError("ActorCritic must have a cost_critic attribute for PPOL-PID algorithm")
+        if getattr(self.policy, "cost_critic", None) is None:
+            raise ValueError("PPOL-PID requires a policy with a cost_critic; use ActorCriticCost")
 
         # HL-Gauss head outputs num_costs * num_bins; skip the linear-layer heuristic.
         if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss":
@@ -507,13 +511,13 @@ class PPOL_PID(PPO):
             if isinstance(module, torch.nn.Linear):
                 last_layer = module
                 break
-
+        
         if last_layer is None:
             raise ValueError("Could not find linear layer in cost critic")
-
+        
         current_outputs = last_layer.out_features
-
+        
         if current_outputs != self.num_costs:
             print(f"WARNING: Cost critic outputs {current_outputs} values but PPOL-PID expects {self.num_costs}.")
-            print("This mismatch will cause runtime errors. Please configure ActorCritic with num_costs parameter.")
-            print(f"Example: ActorCritic(..., num_costs={self.num_costs})")
+            print("This mismatch will cause runtime errors. Please configure ActorCriticCost with the num_costs parameter.")
+            print(f"Example: ActorCriticCost(..., num_costs={self.num_costs})")

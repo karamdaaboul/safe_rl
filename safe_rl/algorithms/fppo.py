@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import collections
 import math
+from typing import List, Optional
+
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from typing import List, Optional
 
-from safe_rl.modules import ActorCritic
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
 from safe_rl.utils.torch_utils import get_flat_params_from, set_param_values_to_parameters
 
@@ -25,7 +26,7 @@ class FPPO:
     and progressively tightens them toward cost_limits as the agent satisfies them.
     """
 
-    policy: ActorCritic
+    policy: ActorCriticCost
 
     def __init__(
         self,
@@ -49,6 +50,8 @@ class FPPO:
         delta_kl=0.01,
         predictor_desired_kl=0.01,
         predictor_kl_hard_limit=0.05,
+        corrector_kl_limit=None,
+        corrector_budget_horizon=None,
         # Corrector phase
         step_size=1.0,
         backtrack_coeff=0.5,
@@ -115,6 +118,17 @@ class FPPO:
         self.delta_kl = delta_kl
         self.predictor_desired_kl = predictor_desired_kl
         self.predictor_kl_hard_limit = predictor_kl_hard_limit
+        # KL(old || corrected) accepted by the corrector line search; defaults to the predictor's hard
+        # limit. The corrector linearises the episodic cost through the per-step cost-advantage
+        # surrogate, so the step it asks for is far too long and the line search, not the QP, sets its
+        # size: this caps how far one correction may move the policy.
+        self.corrector_kl_limit = predictor_kl_hard_limit if corrector_kl_limit is None else corrector_kl_limit
+        # The QP compares the slack b = d - J_c (an episodic cost sum) with g^T dtheta, g the gradient
+        # of the per-step cost surrogate E[ratio * A_c] (advantages are only mean-centred). Episodic
+        # cost changes by about T * g^T dtheta (T = episode length), so with a horizon set the slack is
+        # divided by T. None keeps the raw slack, ~T times too large: the corrector then either stays
+        # idle or runs to its KL limit along the pure cost gradient.
+        self.corrector_budget_horizon = corrector_budget_horizon
 
         # Corrector hyperparameters
         self.step_size = step_size
@@ -132,8 +146,13 @@ class FPPO:
         # Curriculum state — start from relaxed limits, tighten toward cost_limits
         if constraint_limits_start is not None:
             self._effective_limits = list(constraint_limits_start)
+        elif not adaptive_constraint_curriculum:
+            # Without the curriculum nothing ever tightens the relaxed start, so use the real budget.
+            self._effective_limits = list(self.cost_limits)
         else:
-            self._effective_limits = [2.0 * limit if limit > 0.0 else 1.0 for limit in self.cost_limits]
+            self._effective_limits = [
+                2.0 * l if l > 0.0 else 1.0 for l in self.cost_limits
+            ]
         self._cost_ema = [0.0] * self.num_costs
         self._iteration_counter = 0
 
@@ -150,7 +169,9 @@ class FPPO:
         self.gpu_world_size = 1
         self.gpu_global_rank = 0
 
-    # Interface methods — same signatures as P3O
+    # ------------------------------------------------------------------
+    # Interface methods — same signatures as CUP / P3O
+    # ------------------------------------------------------------------
 
     def init_storage(
         self,
@@ -172,6 +193,12 @@ class FPPO:
             cost_shape=cost_shape,
             device=self.device,
         )
+
+    def test_mode(self):
+        self.policy.eval()
+
+    def train_mode(self):
+        self.policy.train()
 
     def act(self, obs, critic_obs):
         if self.policy.is_recurrent:
@@ -257,7 +284,9 @@ class FPPO:
             "cost_limits": self.cost_limits,
         }
 
+    # ------------------------------------------------------------------
     # Phase 1: Predictor (PPO + cost critic, with per-batch KL abort)
+    # ------------------------------------------------------------------
 
     def _predictor_phase(self):
         mean_value_loss = 0.0
@@ -357,11 +386,13 @@ class FPPO:
             if target_cost_values_batch is not None and returns_cost_batch is not None:
                 cost_value_batch = self.policy.evaluate_cost(critic_obs_batch)
                 if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss":
-                    cost_value_loss = self.policy.cost_critic.loss(self.policy._cost_logits, returns_cost_batch).mean()
+                    cost_value_loss = self.policy.cost_critic.loss(
+                        self.policy._cost_logits, returns_cost_batch
+                    ).mean()
                 elif self.use_clipped_cost_loss:
-                    cost_value_clipped = target_cost_values_batch + (cost_value_batch - target_cost_values_batch).clamp(
-                        -self.clip_param, self.clip_param
-                    )
+                    cost_value_clipped = target_cost_values_batch + (
+                        cost_value_batch - target_cost_values_batch
+                    ).clamp(-self.clip_param, self.clip_param)
                     cost_value_loss = torch.max(
                         (cost_value_batch - returns_cost_batch).pow(2),
                         (cost_value_clipped - returns_cost_batch).pow(2),
@@ -386,16 +417,12 @@ class FPPO:
                 self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
                 new_mu = self.policy.action_mean
                 new_sigma = self.policy.action_std
-                kl_post = (
-                    torch.sum(
-                        torch.log(new_sigma / (old_sigma_batch + 1e-5) + 1e-5)
-                        + (old_sigma_batch.pow(2) + (old_mu_batch - new_mu).pow(2)) / (2.0 * new_sigma.pow(2))
-                        - 0.5,
-                        dim=-1,
-                    )
-                    .mean()
-                    .item()
-                )
+                kl_post = torch.sum(
+                    torch.log(new_sigma / (old_sigma_batch + 1e-5) + 1e-5)
+                    + (old_sigma_batch.pow(2) + (old_mu_batch - new_mu).pow(2)) / (2.0 * new_sigma.pow(2))
+                    - 0.5,
+                    dim=-1,
+                ).mean().item()
 
             mean_value_loss += value_loss.item()
             mean_cost_value_loss += cost_value_loss.item()
@@ -433,24 +460,29 @@ class FPPO:
             "predictor_aborted": aborted,
         }
 
+    # ------------------------------------------------------------------
     # Phase 2: Corrector (first-order active-set projection + KL backtracking)
+    # ------------------------------------------------------------------
 
     def _corrector_phase(self, current_costs):
         actor_params = list(self.policy.actor.parameters())
 
         # Full rollout batch via indexed generator — strips the runner's inference-mode flag.
         batch = next(self.storage.mini_batch_generator(1, 1))
-        (obs_b, _, actions_b, _, _, _, _, cost_adv_b, _, old_logp_b, old_mu_b, old_sigma_b, _, _, _) = batch
+        (obs_b, _, actions_b, _, _, _, _, cost_adv_b, _, old_logp_b,
+         old_mu_b, old_sigma_b, _, _, _) = batch
 
         # Per-constraint cost-surrogate gradients at θ_predictor, stacked as columns.
-        a_mat, any_nonzero = self._compute_constraint_gradients(actor_params, obs_b, actions_b, old_logp_b, cost_adv_b)
+        a_mat, any_nonzero = self._compute_constraint_gradients(
+            actor_params, obs_b, actions_b, old_logp_b, cost_adv_b
+        )
         if not any_nonzero:
             return self._corrector_skip_dict(active_count=0)
 
         # Active-set soft projection: identify which constraints the predictor step violates.
         delta = self._theta_predictor - self._theta_anchor
-        b_budget = self._constraint_budget(current_costs)
-        violation = a_mat.t() @ delta - b_budget  # [num_costs]
+        b_budget = self._corrector_slack(current_costs)
+        violation = a_mat.t() @ delta - b_budget                  # [num_costs]
         active = violation > 0.0
 
         if not bool(active.any()):
@@ -476,11 +508,7 @@ class FPPO:
 
         # KL-only backtracking line search between θ_anchor and θ_anchor + limited_delta.
         accepted, n_back, eta, final_kl = self._corrector_line_search(
-            actor_params,
-            limited_delta,
-            obs_b,
-            old_mu_b,
-            old_sigma_b,
+            actor_params, limited_delta, obs_b, old_mu_b, old_sigma_b,
         )
         self._recent_acceptances.append(float(accepted))
 
@@ -512,6 +540,13 @@ class FPPO:
             "corrector_kl": 0.0,
             "corrector_step_ratio": 1.0,
         }
+
+    def _corrector_slack(self, current_costs):
+        """Slack the corrector QP compares with g^T dtheta: (d - J_c), divided by T when a horizon is set."""
+        b_budget = self._constraint_budget(current_costs)
+        if self.corrector_budget_horizon is not None:
+            b_budget = b_budget / float(self.corrector_budget_horizon)
+        return b_budget
 
     def _constraint_budget(self, current_costs):
         """Per-constraint slack b_i = d_tight_i - J_cost_i (positive means feasible)."""
@@ -545,10 +580,8 @@ class FPPO:
                 allow_unused=True,
             )
             flat = torch.cat(
-                [
-                    g.reshape(-1) if g is not None else torch.zeros(p.numel(), device=self.device)
-                    for g, p in zip(grads, actor_params)
-                ]
+                [g.reshape(-1) if g is not None else torch.zeros(p.numel(), device=self.device)
+                 for g, p in zip(grads, actor_params)]
             ).detach()
             if flat.abs().max().item() > 0.0:
                 any_nonzero = True
@@ -558,7 +591,9 @@ class FPPO:
 
     def _solve_nonnegative_qp(self, q_mat, v_vec, max_iters=50, tol=1e-6):
         """Proximal-gradient solver for min_{λ ≥ 0} ½ λᵀ Q λ − vᵀ λ (first-order, on-device)."""
-        q_reg = q_mat + self.projection_eps * torch.eye(q_mat.shape[0], device=q_mat.device, dtype=q_mat.dtype)
+        q_reg = q_mat + self.projection_eps * torch.eye(
+            q_mat.shape[0], device=q_mat.device, dtype=q_mat.dtype
+        )
         max_eig = torch.linalg.eigvalsh(q_reg).max()
         step = 1.0 / (max_eig + self.projection_eps)
         lamb = torch.zeros_like(v_vec)
@@ -573,7 +608,7 @@ class FPPO:
 
     def _corrector_line_search(self, actor_params, limited_delta, obs, old_mu, old_sigma):
         """Backtrack η from 1.0 toward 0 until KL(old || candidate) ≤ hard limit."""
-        kl_limit = self.predictor_kl_hard_limit
+        kl_limit = self.corrector_kl_limit
         eta = 1.0
         final_kl = float("inf")
         accepted = False
@@ -604,7 +639,9 @@ class FPPO:
 
         return accepted, n_back, eta, final_kl
 
+    # ------------------------------------------------------------------
     # Curriculum helpers
+    # ------------------------------------------------------------------
 
     def _update_cost_ema(self, current_costs):
         if current_costs is None:
@@ -622,11 +659,13 @@ class FPPO:
                 new_limit = self._effective_limits[i] * self.constraint_curriculum_shrink
                 self._effective_limits[i] = max(new_limit, self.cost_limits[i])
 
+    # ------------------------------------------------------------------
     # Validation and multi-GPU stubs
+    # ------------------------------------------------------------------
 
     def _validate_and_fix_cost_critic(self):
-        if not hasattr(self.policy, "cost_critic"):
-            raise ValueError("Policy must have a cost_critic attribute for FPPO.")
+        if getattr(self.policy, "cost_critic", None) is None:
+            raise ValueError("FPPO requires a policy with a cost_critic; use ActorCriticCost")
         # HL-Gauss head outputs num_costs * num_bins; skip the linear-layer heuristic.
         if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss":
             return
@@ -640,7 +679,7 @@ class FPPO:
         if last_layer.out_features != self.num_costs:
             print(
                 f"WARNING: Cost critic outputs {last_layer.out_features} values but FPPO expects "
-                f"{self.num_costs}. Configure ActorCritic with num_costs={self.num_costs}."
+                f"{self.num_costs}. Configure ActorCriticCost with num_costs={self.num_costs}."
             )
 
     def reduce_parameters(self):
@@ -652,5 +691,5 @@ class FPPO:
         for p in self.policy.parameters():
             if p.grad is not None:
                 numel = p.grad.numel()
-                p.grad.copy_(all_grads[offset : offset + numel].view_as(p.grad))
+                p.grad.copy_(all_grads[offset: offset + numel].view_as(p.grad))
                 offset += numel

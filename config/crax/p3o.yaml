@@ -1,0 +1,60 @@
+# Penalized PPO (Zhang et al. 2022): exact-penalty kappa on the clipped cost surrogate.
+#   python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
+#       --num_envs 4096 --device cuda:0 --config config/crax/p3o.yaml --cost_limits 25
+algorithm:
+  class_name: P3O
+  normalize_advantage_per_mini_batch: true   # unit-std A_r and A_c (A_c is raw-scale otherwise)
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  entropy_coef: 0.005
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  desired_kl: 0.01
+  schedule: adaptive
+  cost_loss_coef: 1.0
+  use_clipped_cost_loss: false
+  kappa: [1.0]                    # initial penalty
+  adaptive_penalty: true          # kappa *= rho while J_c > margin * d, /= rho otherwise
+  rho: 1.1
+  kappa_max: 1000.0
+  constraint_margin: 0.85
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+  cost_critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800             # x 4096 envs x 32 steps = 105M env steps
+  empirical_normalization: true
+  save_interval: 100
+  cost_signal: rollout_rate        # current-policy episodic cost; see OnPolicyRunner
+  experiment_name: crax_p3o
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_crax
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1

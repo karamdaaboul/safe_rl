@@ -1,7 +1,7 @@
 """Control-Lyapunov-function helpers for CLF-RL reward shaping.
 
 Implements the constant CLF matrix ``P`` and the reward normalization constants
-used by :class:`safe_rl.envs.clf_reward_wrapper.CLFRewardWrapper`.
+used by :class:`safe_rl.env.wrappers.clf_reward_wrapper.CLFRewardWrapper`.
 
 Reference: Li, Olkin et al., "CLF-RL: Control Lyapunov Function Guided
 Reinforcement Learning" (RA-L 2025), Sec. III-B and Prop. 1. The output-tracking

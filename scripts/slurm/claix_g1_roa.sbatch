@@ -1,7 +1,7 @@
 #!/bin/bash
 # G1 velocity training (PPO or PPO+ROA) through safe_rl on one CLAIX H100, one seed per job.
 #   sbatch --export=ALL,CODE=<safe_rl snapshot>,UNITREE=<unitree_rl_mjlab snapshot>,\
-#     CONFIG=config/unitree_g1_flat_ppo_roa.yaml,TASK=Unitree-G1-Flat-ROA,SEED=1,NAME=g1_flat_ppo_roa \
+#     CONFIG=config/mjlab/unitree_g1_flat_ppo_roa.yaml,TASK=Unitree-G1-Flat-ROA,SEED=1,NAME=g1_flat_ppo_roa \
 #     claix_g1_roa.sbatch
 # Both snapshots are `git archive` exports with a COMMIT file. SMOKE=1 runs 30 iterations at 512
 # envs, so a short job can gate the real ones with --dependency=afterok.
@@ -34,6 +34,6 @@ nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 mkdir -p "$R/logs" "$R/wandb" "$R/warp_cache"
 cd "$CODE"
 exec $PY -u scripts/train/unitree_mjlab.py \
-  "$TASK" --config "$CONFIG" --seed "$SEED" \
+  --env_id "$TASK" --config "$CONFIG" --seed "$SEED" \
   --max_iterations "$ITERS" --num_envs "$NUM_ENVS" \
   --log_dir "$R/logs" --experiment_name "$NAME" --run_name "seed$SEED"

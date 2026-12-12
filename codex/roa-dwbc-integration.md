@@ -1,7 +1,7 @@
 # Regularized Online Adaptation (ROA) from Deep Whole-Body Control
 
-*2026-10-13. `safe_rl` main, `unitree_rl_mjlab` main (G1 ROA tasks).
-Status: implemented, unit-tested, one full 2000-iteration seed against the same-task PPO baseline.*
+*2026-10-13 (Claude Code). Branches: `safe_rl` feature/roa, `unitree_rl_mjlab` feature/g1-roa.
+Status: implemented, unit-tested, 42-iteration smoke on G1-Flat-ROA. No full run yet.*
 
 Source: Fu, Cheng, Pathak, *Deep Whole-Body Control*, CoRL 2022
 (openreview zldI4UpuG7v, code github.com/MarkFzp/Deep-Whole-Body-Control, `rsl_rl/`).
@@ -23,8 +23,8 @@ Only ROA is ported; DWBC's advantage mixing, torque supervision and leg/arm head
 
 | Piece | Where |
 |---|---|
-| encoders + actor | `safe_rl/modules/actor_critic_roa.py` (`ActorCriticROA`, `StateHistoryEncoder`) |
-| `[obs, priv, history]` composition | `safe_rl/envs/roa_obs_wrapper.py`, applied by `OnPolicyRunner` only for ROA policies |
+| encoders + actor | `safe_rl/models/actor_critic_roa.py` (`ActorCriticROA`, `StateHistoryEncoder`) |
+| `[obs, priv, history]` composition | `safe_rl/env/wrappers/roa_obs_wrapper.py`, applied by `OnPolicyRunner` only for ROA policies |
 | reg loss, adaptation step, separate optimizer, checkpoint state | `PPO(roa_cfg=...)` in `safe_rl/algorithms/ppo.py` |
 | iteration switch | `OnPolicyRunner.learn` (`roa_adaptation`) |
 | env groups `priv`, `actor_history` | `unitree_rl_mjlab: src/tasks/velocity/config/g1/roa_env_cfgs.py` |
@@ -50,24 +50,13 @@ Decisions:
   Mass/CoM changes trigger `set_const` recompute on every step in which ANY env resets, so with
   thousands of envs it is effectively every step. Default is therefore mass/CoM at startup,
   friction / PD gains / encoder bias per episode (`resample_mass_com_per_episode` flag).
-
-## First full run (CLAIX c23g, one H100 each, seed 1, 4096 envs, 2000 iterations; pre-port branch)
-
-| | PPO + ROA | PPO baseline |
-|---|---|---|
-| config | `unitree_g1_flat_ppo_roa.yaml` | `unitree_g1_flat_ppo.yaml` |
-| wall time | 48 min | 44 min |
-| final train reward / episode length | ~68 / ~1000 | ~67.5 / ~1000 |
-| final `error_vel_xy` / `error_vel_yaw` | 0.45 / 0.60 | 0.45 / 0.61 |
-
-`roa_priv_reg` fell from ~1.0 to 0.025 and `roa_adaptation` ended at 0.027, so the student
-latent tracks the teacher closely. The ROA training reward uses the teacher latent; one
-20 s video episode with the student (`scripts/eval/unitree_mjlab.py`) scored 80.9 vs 80.7 for the
-baseline. One seed and one episode show both walk, not which is better.
+- Local venv: `agx_plain` has warp 1.13 which breaks mjlab 1.2.0 (`wp.context` missing); the
+  smoke ran in `mjlab_ffs` (warp 1.12.1).
 
 ## Open
 
-- Multi-seed eval of the student vs the baseline under the randomized physics.
+- Full 2000-iteration run vs the same-task PPO baseline; compare student vs teacher eval and
+  the final `roa_adaptation` loss.
 - Deployment: the ONNX/deploy path must feed the 10-step history in time-major order and drop
   `priv`; not done.
-- `priv_reg_coef_schedule` was scaled to [0, 0.1, 500, 1000] for 2000 iterations; not tuned.
+- `priv_reg_coef_schedule` was scaled to [0, 0.1, 500, 1000] for 2000 iterations; untested.

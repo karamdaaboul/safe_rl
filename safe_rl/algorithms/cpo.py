@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from typing import Any, Dict, List, Optional, Tuple
+
 import torch
 import torch.nn as nn
 import torch.optim as optim
 from torch.distributions import Normal
-from typing import Any, Dict, List, Optional, Tuple
 
-from safe_rl.modules import ActorCritic
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
 from safe_rl.utils import (
     conjugate_gradients,
@@ -27,11 +28,11 @@ class CPO:
     Value and cost-value critics are updated with standard PPO-style clipped value loss.
     """
 
-    policy: ActorCritic
+    policy: ActorCriticCost
 
     def __init__(
         self,
-        policy: ActorCritic,
+        policy: ActorCriticCost,
         num_learning_epochs: int = 10,
         num_mini_batches: int = 4,
         clip_param: float = 0.2,
@@ -133,6 +134,10 @@ class CPO:
         return trainable_parameters(params)
 
     def _collect_value_parameters(self) -> List[torch.nn.Parameter]:
+        if getattr(self.policy, "cost_critic", None) is None:
+            raise ValueError(
+                f"{type(self).__name__} requires a policy with a cost_critic; use ActorCriticCost"
+            )
         params: List[torch.nn.Parameter] = []
         params.extend(self.policy.critic.parameters())
         params.extend(self.policy.cost_critic.parameters())
@@ -158,6 +163,9 @@ class CPO:
             cost_shape=cost_shape,
             device=self.device,
         )
+
+    def train_mode(self) -> None:
+        self.policy.train()
 
     def act(self, obs: torch.Tensor, critic_obs: torch.Tensor) -> torch.Tensor:
         if self.policy.is_recurrent:
@@ -219,7 +227,7 @@ class CPO:
             normalize_cost_advantage=not self.normalize_advantage_per_mini_batch,
         )
 
-    # CPO actor update
+    # ---------- CPO actor update ----------
 
     def _make_distribution(self, obs_batch: torch.Tensor) -> Normal:
         self.policy.update_distribution(obs_batch)
@@ -258,10 +266,14 @@ class CPO:
             q_dist = Normal(mean, std)
             p_dist = Normal(mean.detach(), std.detach())
             kl = torch.distributions.kl_divergence(p_dist, q_dist).sum(dim=-1).mean()
-            grads = torch.autograd.grad(kl, self._policy_parameters, create_graph=True, allow_unused=True)
+            grads = torch.autograd.grad(
+                kl, self._policy_parameters, create_graph=True, allow_unused=True
+            )
             flat_grad_kl = flatten_tensor_sequence(grads, self._policy_parameters)
             kl_p = torch.dot(flat_grad_kl, vector)
-            hvp = torch.autograd.grad(kl_p, self._policy_parameters, retain_graph=False, allow_unused=True)
+            hvp = torch.autograd.grad(
+                kl_p, self._policy_parameters, retain_graph=False, allow_unused=True
+            )
             flat_hvp = flatten_tensor_sequence(hvp, self._policy_parameters)
         return flat_hvp + self.cg_damping * vector
 
@@ -494,8 +506,12 @@ class CPO:
         set_param_values_to_parameters(self._policy_parameters, theta_new)
 
         with torch.no_grad():
-            final_reward_loss = self._loss_pi_reward(obs_batch, actions_batch, old_actions_log_prob_batch, reward_adv)
-            final_cost_loss = self._loss_pi_cost(obs_batch, actions_batch, old_actions_log_prob_batch, cost_adv_active)
+            final_reward_loss = self._loss_pi_reward(
+                obs_batch, actions_batch, old_actions_log_prob_batch, reward_adv
+            )
+            final_cost_loss = self._loss_pi_cost(
+                obs_batch, actions_batch, old_actions_log_prob_batch, cost_adv_active
+            )
             self._make_distribution(obs_batch)
             entropy = self.policy.entropy.mean().item()
 
@@ -519,7 +535,7 @@ class CPO:
             "cost_violation": float(c_hat_tensor.item()),
         }
 
-    # Value-function update (reward + cost critics)
+    # ---------- Value-function update (reward + cost critics) ----------
 
     def _update_value_functions(self) -> Tuple[float, float]:
         mean_value_loss = 0.0
@@ -546,6 +562,7 @@ class CPO:
             _masks_batch,
             _rnd_state_batch,
         ) in generator:
+
             value_batch = self.policy.evaluate(critic_obs_batch)
             cost_value_batch = self.policy.evaluate_cost(critic_obs_batch)
 
@@ -557,9 +574,9 @@ class CPO:
                 value_losses_clipped = (value_clipped - returns_batch).pow(2)
                 value_loss = torch.max(value_losses, value_losses_clipped).mean()
 
-                cost_clipped = target_cost_values_batch + (cost_value_batch - target_cost_values_batch).clamp(
-                    -self.clip_param, self.clip_param
-                )
+                cost_clipped = target_cost_values_batch + (
+                    cost_value_batch - target_cost_values_batch
+                ).clamp(-self.clip_param, self.clip_param)
                 cost_losses = (cost_value_batch - returns_cost_batch).pow(2)
                 cost_losses_clipped = (cost_clipped - returns_cost_batch).pow(2)
                 cost_value_loss = torch.max(cost_losses, cost_losses_clipped).mean(dim=0).sum()
