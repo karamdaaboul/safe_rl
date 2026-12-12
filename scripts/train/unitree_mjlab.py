@@ -4,6 +4,7 @@ import argparse
 import logging
 import os
 import sys
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -420,6 +421,8 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
             print(f"[INFO] Wrapping env with CLFRewardWrapper (outputs={clf_cfg.get('outputs', 'default')})")
         vec_env = CLFRewardWrapper(vec_env, clf_cfg)
 
+    # The runners pop class_name and inject derived sizes; save the config as given so the run can be reloaded.
+    saved_train_cfg = deepcopy(train_cfg)
     alg_name = train_cfg["algorithm"].get("class_name", "PPO")
 
     # Optional per-joint bounded action scaling for the SAC stochastic actor.
@@ -458,7 +461,7 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
 
     if rank == 0:
         _dump_yaml(log_dir / "params" / "env.yaml", asdict(env_cfg))
-        _dump_yaml(log_dir / "params" / "agent.yaml", train_cfg)
+        _dump_yaml(log_dir / "params" / "agent.yaml", saved_train_cfg)
 
     runner.learn(num_learning_iterations=max_iterations, init_at_random_ep_len=True)
     env.close()
