@@ -76,7 +76,7 @@ safe_rl/
 
 `tests/` mirrors the package (`tests/algorithms/`, `tests/env/`, ...). Configs are grouped by
 benchmark: `config/<benchmark>/<algorithm>.yaml` (`safety_gymnasium/`, `crax/`, `mjlab/`, `brax/`,
-`maniskill/`); research variants live in `config/experiments/<topic>/`.
+`maniskill/`).
 
 Imports from the old layout (`safe_rl.envs`, `safe_rl.networks`, `safe_rl.common`, `safe_rl.cbf`,
 `safe_rl.filters`, `safe_rl.analysis`, actor-critics under `safe_rl.modules`) still work through

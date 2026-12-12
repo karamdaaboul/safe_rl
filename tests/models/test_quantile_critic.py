@@ -7,8 +7,6 @@ quantile critic being *correct* but about it being *inert when off* -- see
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -16,10 +14,6 @@ yaml = pytest.importorskip("yaml")
 
 from safe_rl.models import QuantileCritic  # noqa: E402
 from safe_rl.models.critic import quantile_huber_loss  # noqa: E402
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-QR_CONFIG = PROJECT_ROOT / "config" / "experiments" / "dmpo" / "safety_gymnasium_qrdmpo_goal1.yaml"
-C51_CONFIG = PROJECT_ROOT / "config" / "experiments" / "dmpo" / "safety_gymnasium_dmpo_pid_goal1.yaml"
 
 NUM_OBS, NUM_ACT, N_Q = 12, 3, 16
 
