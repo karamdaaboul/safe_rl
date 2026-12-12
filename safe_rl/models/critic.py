@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import math
-from typing import Any
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from typing import Any
 
 from safe_rl.extensions.fh_cost import quantile_cvar, quantile_var
 from safe_rl.modules import MLP, SimbaV2, build_obs_encoder
@@ -231,13 +230,13 @@ class HLGaussCostCritic(nn.Module):
         """
         probs = F.softmax(logits, dim=-1)  # [B, num_costs, num_bins]
         # Iterate from highest-cost bin; flip so index 0 = highest cost.
-        probs_desc = probs.flip(-1)                                      # [B, num_costs, num_bins]
-        centers_desc = self.centers.flip(0)                              # [num_bins]
-        cum = probs_desc.cumsum(dim=-1)                                  # [B, num_costs, num_bins]
+        probs_desc = probs.flip(-1)  # [B, num_costs, num_bins]
+        centers_desc = self.centers.flip(0)  # [num_bins]
+        cum = probs_desc.cumsum(dim=-1)  # [B, num_costs, num_bins]
         cum_prev = torch.cat([torch.zeros_like(cum[..., :1]), cum[..., :-1]], dim=-1)
         # Each bin contributes the probability mass it adds to the [0, alpha] window.
         bin_contrib = (cum.clamp(max=alpha) - cum_prev).clamp(min=0.0)  # [B, num_costs, num_bins]
-        return (bin_contrib * centers_desc).sum(dim=-1) / alpha          # [B, num_costs]
+        return (bin_contrib * centers_desc).sum(dim=-1) / alpha  # [B, num_costs]
 
     @torch.autocast("cuda", enabled=False)
     def loss(self, logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -501,9 +500,7 @@ class DistributionalCritic(nn.Module):
         self.aux_predictor: nn.Module | None = None
         if aux_predictor:
             if not hasattr(self.network, "get_features"):
-                raise ValueError(
-                    "aux_predictor requires a network exposing get_features (network_type: simba)"
-                )
+                raise ValueError("aux_predictor requires a network exposing get_features (network_type: simba)")
             feature_dim = self.network.hidden_dim
             hidden_dims = aux_predictor_hidden_dims if aux_predictor_hidden_dims is not None else [feature_dim]
             self.aux_predictor = MLP(
@@ -528,9 +525,7 @@ class DistributionalCritic(nn.Module):
         """Trunk features of (obs, actions) — the aux loss's prediction target."""
         net = self.network
         if not hasattr(net, "get_features"):
-            raise RuntimeError(
-                "features() requires a network with get_features (network_type: simba)"
-            )
+            raise RuntimeError("features() requires a network with get_features (network_type: simba)")
         return net.get_features(self._encode(obs, actions))
 
     def predict_features(self, features: torch.Tensor) -> torch.Tensor:
@@ -557,8 +552,9 @@ class DistributionalCritic(nn.Module):
 
     def get_quantile(self, dist: torch.Tensor, alpha: float) -> torch.Tensor:
         """Value-at-Risk: the smallest atom whose CDF reaches ``alpha``. Shape [...]."""
-        idx = torch.searchsorted(self.get_cdf(dist).contiguous(),
-                                 torch.full(dist.shape[:-1] + (1,), float(alpha), device=dist.device))
+        idx = torch.searchsorted(
+            self.get_cdf(dist).contiguous(), torch.full(dist.shape[:-1] + (1,), float(alpha), device=dist.device)
+        )
         idx = idx.clamp(max=self.num_atoms - 1)
         return self.q_support[idx.squeeze(-1)]
 
@@ -638,19 +634,13 @@ class DistributionalCritic(nn.Module):
 
         proj_dist = torch.zeros_like(next_dist)
         offset = (
-            torch.linspace(
-                0, (batch_size - 1) * self.num_atoms, batch_size, device=next_dist.device
-            )
+            torch.linspace(0, (batch_size - 1) * self.num_atoms, batch_size, device=next_dist.device)
             .unsqueeze(1)
             .expand(batch_size, self.num_atoms)
             .long()
         )
-        proj_dist.view(-1).index_add_(
-            0, (lower + offset).view(-1), (next_dist * (upper.float() - b)).view(-1)
-        )
-        proj_dist.view(-1).index_add_(
-            0, (upper + offset).view(-1), (next_dist * (b - lower.float())).view(-1)
-        )
+        proj_dist.view(-1).index_add_(0, (lower + offset).view(-1), (next_dist * (upper.float() - b)).view(-1))
+        proj_dist.view(-1).index_add_(0, (upper + offset).view(-1), (next_dist * (b - lower.float())).view(-1))
         return proj_dist
 
 
@@ -757,9 +747,7 @@ class QuantileCritic(nn.Module):
 
         # Midpoint fractions (2i+1)/2N. Registered as a buffer so it follows the module to
         # the GPU and survives deepcopy into the target network, exactly like `q_support`.
-        self.register_buffer(
-            "tau_hat", (torch.arange(self.n_quantiles, dtype=torch.float32) + 0.5) / self.n_quantiles
-        )
+        self.register_buffer("tau_hat", (torch.arange(self.n_quantiles, dtype=torch.float32) + 0.5) / self.n_quantiles)
 
         self.obs_encoder = build_obs_encoder(encoder_type, num_obs, encoder_kwargs)
         encoded_obs = self.obs_encoder.output_dim if self.obs_encoder is not None else num_obs
@@ -834,12 +822,16 @@ class QuantileCritic(nn.Module):
 
     def spread(self, theta: torch.Tensor, lo: float = 0.1, hi: float = 0.9) -> torch.Tensor:
         """``q_hi - q_lo`` of the represented distribution, by nearest tau_hat."""
-        lo_i = int(torch.searchsorted(self.tau_hat, torch.tensor(lo, device=self.tau_hat.device)).clamp(
-            max=self.n_quantiles - 1
-        ))
-        hi_i = int(torch.searchsorted(self.tau_hat, torch.tensor(hi, device=self.tau_hat.device)).clamp(
-            max=self.n_quantiles - 1
-        ))
+        lo_i = int(
+            torch.searchsorted(self.tau_hat, torch.tensor(lo, device=self.tau_hat.device)).clamp(
+                max=self.n_quantiles - 1
+            )
+        )
+        hi_i = int(
+            torch.searchsorted(self.tau_hat, torch.tensor(hi, device=self.tau_hat.device)).clamp(
+                max=self.n_quantiles - 1
+            )
+        )
         return theta[..., hi_i] - theta[..., lo_i]
 
     # -- Risk surface. Mirrors :class:`DistributionalCritic`'s semantics exactly, specialised to

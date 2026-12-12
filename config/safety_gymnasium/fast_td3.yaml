@@ -90,7 +90,7 @@ runner:
   run_name: ""
   logger: tensorboard
   wandb_project: SafeRL
-  wandb_entity: uqerh-kit
+  wandb_entity: null  # your W&B entity; null uses your default
 
   # -- Load and resume
   load_run: -1

@@ -37,6 +37,7 @@ def _batch(batch_size: int = 8):
 # 1. Shapes and the monotonicity invariant
 # --------------------------------------------------------------------------------------
 
+
 def test_forward_returns_sorted_quantiles_of_the_right_shape() -> None:
     critic = _critic()
     theta = critic(*_batch(8))
@@ -57,6 +58,7 @@ def test_tau_hat_is_the_midpoint_grid_and_moves_with_the_module() -> None:
 # --------------------------------------------------------------------------------------
 # 2. nonneg: the structural Q_c >= 0 that C51 got from a one-sided support
 # --------------------------------------------------------------------------------------
+
 
 def test_nonneg_makes_every_output_non_negative() -> None:
     critic = _critic(nonneg=True)
@@ -85,6 +87,7 @@ def test_without_nonneg_the_critic_can_represent_negative_values() -> None:
 # --------------------------------------------------------------------------------------
 # 4. Regression sanity on a zero-inflated target -- the shape the real cost return has
 # --------------------------------------------------------------------------------------
+
 
 def _fit_zero_inflated(kappa: float, steps: int = 3000, n_quantiles: int = 32, seed: int = 0):
     """Fit one fixed state-action against 60% mass at 0 + 40% Exp(1).
@@ -140,6 +143,7 @@ def test_fits_the_quantile_function_of_a_zero_inflated_distribution() -> None:
 # 5. Gradients flow through the sort
 # --------------------------------------------------------------------------------------
 
+
 def test_gradients_are_finite_and_nonzero_through_the_sort() -> None:
     critic = _critic()
     loss = quantile_huber_loss(critic(*_batch(8)), torch.randn(8, N_Q), critic.tau_hat).mean()
@@ -170,6 +174,7 @@ def test_invalid_hyperparameters_are_rejected(bad) -> None:
 # 7. Save -> load roundtrip
 # --------------------------------------------------------------------------------------
 
+
 def test_state_dict_roundtrip_reproduces_identical_outputs(tmp_path) -> None:
     torch.manual_seed(0)
     critic = _critic(nonneg=True)
@@ -188,6 +193,7 @@ def test_state_dict_roundtrip_reproduces_identical_outputs(tmp_path) -> None:
 # --------------------------------------------------------------------------------------
 # 8. The loss itself
 # --------------------------------------------------------------------------------------
+
 
 def test_loss_weight_uses_a_detached_indicator() -> None:
     """No gradient may flow through the ``1{u < 0}`` mask.

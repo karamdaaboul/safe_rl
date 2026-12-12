@@ -13,8 +13,12 @@ NUM_ENVS, STEPS, NUM_OBS, NUM_ACT = 8, 16, 4, 2
 def _make_cup() -> CUP:
     torch.manual_seed(0)
     policy = ActorCriticCost(
-        NUM_OBS, NUM_OBS, NUM_ACT, num_costs=1,
-        actor_kwargs={"hidden_dims": [16]}, critic_kwargs={"hidden_dims": [16]},
+        NUM_OBS,
+        NUM_OBS,
+        NUM_ACT,
+        num_costs=1,
+        actor_kwargs={"hidden_dims": [16]},
+        critic_kwargs={"hidden_dims": [16]},
         cost_critic_kwargs={"hidden_dims": [16]},
     )
     alg = CUP(policy, num_learning_epochs=2, num_mini_batches=2, learning_rate=1e-2, cost_limits=[25.0], delta=10.0)
@@ -85,7 +89,12 @@ def test_projection_steps_at_its_own_rate_and_restores_the_phase1_rate():
 
 def test_projection_lr_is_configurable():
     policy = ActorCriticCost(
-        NUM_OBS, NUM_OBS, NUM_ACT, num_costs=1,
-        actor_kwargs={"hidden_dims": [8]}, critic_kwargs={"hidden_dims": [8]}, cost_critic_kwargs={"hidden_dims": [8]},
+        NUM_OBS,
+        NUM_OBS,
+        NUM_ACT,
+        num_costs=1,
+        actor_kwargs={"hidden_dims": [8]},
+        critic_kwargs={"hidden_dims": [8]},
+        cost_critic_kwargs={"hidden_dims": [8]},
     )
     assert CUP(policy, learning_rate=1e-3, projection_lr=2e-4, cost_limits=[25.0]).projection_lr == 2e-4

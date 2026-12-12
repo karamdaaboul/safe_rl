@@ -42,7 +42,10 @@ def test_seed_everything_seeds_module_init() -> None:
 
     def build():
         return SafeSACActorCritic(
-            num_actor_obs=8, num_critic_obs=8, num_actions=2, num_costs=1,
+            num_actor_obs=8,
+            num_critic_obs=8,
+            num_actions=2,
+            num_costs=1,
             actor_kwargs={"hidden_dims": [16, 16]},
             critic_kwargs={"hidden_dims": [16, 16]},
             cost_critic_kwargs={"hidden_dims": [16, 16]},

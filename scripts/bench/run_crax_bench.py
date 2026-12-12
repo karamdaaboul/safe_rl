@@ -65,13 +65,20 @@ def takes_budget(job: Job, args: argparse.Namespace) -> bool:
 def train_cmd(job: Job, args: argparse.Namespace) -> list[str]:
     num_envs = args.num_envs_off_policy if is_off_policy(job, args) else args.num_envs
     cmd = [
-        args.python, "scripts/train/train_safety_gymnasium.py",
-        "--env_id", f"Crax-{job.task}",
-        "--num_envs", str(num_envs),
-        "--device", args.device,
-        "--config", str(Path(args.config_dir) / f"{job.method}.yaml"),
-        "--seed", str(job.seed),
-        "--log_dir", str(job.out / "run"),
+        args.python,
+        "scripts/train/train_safety_gymnasium.py",
+        "--env_id",
+        f"Crax-{job.task}",
+        "--num_envs",
+        str(num_envs),
+        "--device",
+        args.device,
+        "--config",
+        str(Path(args.config_dir) / f"{job.method}.yaml"),
+        "--seed",
+        str(job.seed),
+        "--log_dir",
+        str(job.out / "run"),
     ]
     if takes_budget(job, args):
         cmd += ["--cost_limits", str(args.cost_limit)]
@@ -87,14 +94,22 @@ def last_checkpoint(run_root: Path) -> Path | None:
 
 def eval_cmd(job: Job, ckpt: Path, args: argparse.Namespace) -> list[str]:
     cmd = [
-        args.python, "scripts/eval/eval_safety_gymnasium.py",
-        "--env_id", f"Crax-{job.task}",
-        "--num_envs", str(args.eval_episodes),
-        "--episodes", str(args.eval_episodes),
-        "--device", args.device,
-        "--config", str(Path(args.config_dir) / f"{job.method}.yaml"),
-        "--checkpoint", str(ckpt),
-        "--policy", "deterministic",
+        args.python,
+        "scripts/eval/eval_safety_gymnasium.py",
+        "--env_id",
+        f"Crax-{job.task}",
+        "--num_envs",
+        str(args.eval_episodes),
+        "--episodes",
+        str(args.eval_episodes),
+        "--device",
+        args.device,
+        "--config",
+        str(Path(args.config_dir) / f"{job.method}.yaml"),
+        "--checkpoint",
+        str(ckpt),
+        "--policy",
+        "deterministic",
     ]
     if takes_budget(job, args):
         cmd += ["--cost_limits", str(args.cost_limit)]
@@ -105,7 +120,10 @@ def parse_training_tail(log: Path) -> dict:
     """Last logged training-episode means (stochastic policy) from the runner's console output."""
     text = log.read_text(errors="replace") if log.exists() else ""
     out = {}
-    for key, pat in (("train_reward", r"Mean episode reward:\s*" + _FLOAT), ("train_cost", r"Mean episode cost:\s*" + _FLOAT)):
+    for key, pat in (
+        ("train_reward", r"Mean episode reward:\s*" + _FLOAT),
+        ("train_cost", r"Mean episode cost:\s*" + _FLOAT),
+    ):
         hits = re.findall(pat, text)
         if hits:
             out[key] = float(hits[-1])
@@ -139,7 +157,7 @@ def main() -> None:
     p.add_argument("--seeds", nargs="+", type=int, default=[1])
     p.add_argument("--parallel", type=int, default=2, help="Concurrent jobs (each ~3.5 GB RAM).")
     p.add_argument("--num_envs", type=int, default=4096, help="Envs for on-policy methods.")
-    p.add_argument("--num_envs_off_policy", type=int, default=256, help="Envs for off-policy methods.")
+    p.add_argument("--num_envs_off_policy", type=int, default=512, help="Envs for off-policy methods.")
     p.add_argument("--max_iterations", type=int, default=None, help="Override the configs' max_iterations.")
     p.add_argument("--cost_limit", type=float, default=25.0)
     p.add_argument("--eval_episodes", type=int, default=128)
@@ -157,7 +175,9 @@ def main() -> None:
     out = Path(args.out)
     jobs = [
         Job(t, m, s, out / t / m / f"s{s}")
-        for s in args.seeds for t in args.tasks for m in args.methods
+        for s in args.seeds
+        for t in args.tasks
+        for m in args.methods
         if not (out / t / m / f"s{s}" / "result.json").exists()
     ]
     print(f"[crax-bench] {len(jobs)} job(s) to run, {args.parallel} at a time")
@@ -203,8 +223,11 @@ def main() -> None:
             result.update(parse_eval(job.out / "eval.log"))
             result.update(parse_training_tail(job.out / "train.log"))
             (job.out / "result.json").write_text(json.dumps(result, indent=2))
-            print(f"[crax-bench] {time.strftime('%H:%M:%S')} done  {job.name}: "
-                  f"reward {result['reward']:.1f} cost {result['cost']:.1f}", flush=True)
+            print(
+                f"[crax-bench] {time.strftime('%H:%M:%S')} done  {job.name}: "
+                f"reward {result['reward']:.1f} cost {result['cost']:.1f}",
+                flush=True,
+            )
             running.remove(job)
 
 

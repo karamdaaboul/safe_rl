@@ -6,7 +6,7 @@ seed: 1
 #
 # Trains on mjlab's base reward with no CLF shaping and no constrained/safe-RL
 # machinery -- the apples-to-apples on-policy baseline for comparison against
-# the SAC runs (config/experiments/mpo_sac/unitree_g1_flat_sac_ne4096.yaml). Derived from
+# the SAC config (unitree_g1_flat_sac.yaml). Derived from
 # unitree_g1_flat_ppo_clf.yaml with the `clf:` reward-shaping block removed.
 # ===========================================================================
 

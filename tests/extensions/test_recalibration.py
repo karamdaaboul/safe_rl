@@ -49,7 +49,7 @@ def _cvar(atoms: np.ndarray, probs: np.ndarray, alpha: float) -> float:
 
 def test_recalibration_repairs_coverage_of_under_dispersed_forecast() -> None:
     rng = np.random.default_rng(0)
-    mu, true_sigma, pred_sigma = 20.0, 8.0, 4.0     # predicted 2x too narrow, as measured
+    mu, true_sigma, pred_sigma = 20.0, 8.0, 4.0  # predicted 2x too narrow, as measured
     probs = _gaussian_probs(ATOMS, mu, pred_sigma)
 
     truth = rng.normal(mu, true_sigma, size=4000)
@@ -95,7 +95,7 @@ def test_uniform_pit_gives_near_identity_map() -> None:
 def test_calibrated_forecast_cvar_within_one_percent() -> None:
     rng = np.random.default_rng(3)
     mu, sigma = 20.0, 8.0
-    probs = _gaussian_probs(ATOMS, mu, sigma)          # correctly dispersed
+    probs = _gaussian_probs(ATOMS, mu, sigma)  # correctly dispersed
     truth = rng.normal(mu, sigma, size=6000)
     recal = PITRecalibrator(capacity=8000, min_samples=200)
     recal.update(np.array([_cdf_at(ATOMS, probs, x) for x in truth]))
@@ -111,7 +111,7 @@ def test_calibrated_forecast_cvar_within_one_percent() -> None:
 def test_output_is_a_valid_distribution_for_random_inputs() -> None:
     rng = np.random.default_rng(4)
     recal = PITRecalibrator(capacity=4000, min_samples=100)
-    recal.update(rng.beta(2.0, 5.0, size=2000))         # deliberately skewed map
+    recal.update(rng.beta(2.0, 5.0, size=2000))  # deliberately skewed map
     recal.refit()
     for _ in range(25):
         p = rng.dirichlet(np.ones(len(ATOMS)) * rng.uniform(0.05, 5.0))
@@ -154,7 +154,7 @@ def test_buffer_is_fifo_and_capped() -> None:
     # 160 pushed into a 100-slot FIFO -> the last 100 survive: 20 zeros + 80 ones.
     assert len(recal) == 100
     assert float(np.mean(recal.values)) == pytest.approx(0.8, abs=1e-9)
-    recal.update(np.ones(100))          # now evict everything older
+    recal.update(np.ones(100))  # now evict everything older
     assert len(recal) == 100
     assert float(np.mean(recal.values)) == pytest.approx(1.0, abs=1e-9)
 
@@ -163,8 +163,10 @@ def test_refit_is_deterministic() -> None:
     rng = np.random.default_rng(6)
     pits = rng.uniform(size=1000)
     a, b = PITRecalibrator(min_samples=10), PITRecalibrator(min_samples=10)
-    a.update(pits); a.refit()
-    b.update(pits); b.refit()
+    a.update(pits)
+    a.refit()
+    b.update(pits)
+    b.refit()
     grid = np.linspace(0, 1, 51)
     assert np.array_equal(a.apply(grid), b.apply(grid))
 

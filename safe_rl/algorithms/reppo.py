@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -65,7 +64,6 @@ class REPPO:
         aux_loss_mult: float = 0.0,
         aux_reward_pred: bool = False,
         reward_scale: float = 1.0,
-        trudi_wandb_schema: bool = False,
         reward_normalization: bool = False,
         reward_norm_g_max: float = 10.0,
         device: str = "cpu",
@@ -95,12 +93,8 @@ class REPPO:
         # separate frozen old-policy snapshot is needed.
 
         # Algorithm-level learnable scalars.
-        self.log_alpha_temp = nn.Parameter(
-            torch.log(torch.tensor(float(init_alpha_temp), device=self.device))
-        )
-        self.log_alpha_kl = nn.Parameter(
-            torch.log(torch.tensor(float(init_alpha_kl), device=self.device))
-        )
+        self.log_alpha_temp = nn.Parameter(torch.log(torch.tensor(float(init_alpha_temp), device=self.device)))
+        self.log_alpha_kl = nn.Parameter(torch.log(torch.tensor(float(init_alpha_kl), device=self.device)))
 
         # Optimizers — actor on `self.optimizer` so the runner's checkpoint code finds it.
         # Defaults keep the historical AdamW(wd=1e-3, betas=(0.9, 0.95)); the reference
@@ -171,9 +165,7 @@ class REPPO:
         # nothing is masked, ~1% apart at typical truncation rates — and the gap
         # widens with force_last_step_truncated, which masks a further 1/T.
         if critic_loss_denominator not in ("mask", "batch"):
-            raise ValueError(
-                f"critic_loss_denominator must be 'mask' or 'batch'; got {critic_loss_denominator!r}"
-            )
+            raise ValueError(f"critic_loss_denominator must be 'mask' or 'batch'; got {critic_loss_denominator!r}")
         self.critic_loss_denominator = critic_loss_denominator
         # Self-predictive aux loss weight (reference: aux_loss_mult * MSE between
         # critic features of (s,a) and sg[features of (s',a')]).
@@ -194,11 +186,6 @@ class REPPO:
         # the fixed-scale KL trust-region cost and the actor barely moves.
         # Scaling inside the algorithm keeps runner/wandb reward logging raw.
         self.reward_scale = float(reward_scale)
-        # Emit our metrics ALSO under the TruDi reference's wandb key names, so a
-        # run of ours and a run of theirs can be overlaid on one chart. See
-        # safe_rl/utils/trudi_wandb_schema.py. Off by default; set true in the
-        # ManiSkill comparison configs.
-        self.trudi_wandb_schema = bool(trudi_wandb_schema)
         # Adaptive alternative (reference RewardNormalizer): divide rewards by
         # max(std(G), max|G|/g_max) of the running discounted return — removes
         # the per-task reward_scale tuning and auto-fits the critic support to
@@ -219,9 +206,7 @@ class REPPO:
         # (which lacked .num_actions), scaling the target to -0.5 instead of
         # -0.5*n_act and turning the temperature dual into a sigma-pump that
         # pinned entropy at -0.5 across v10-v12.
-        num_actions = getattr(
-            policy, "num_actions", getattr(getattr(policy, "actor", None), "num_actions", 1)
-        )
+        num_actions = getattr(policy, "num_actions", getattr(getattr(policy, "actor", None), "num_actions", 1))
         self.target_entropy = target_entropy * num_actions
         # Widening the squashed action range to (-s, +s) adds an exact
         # +num_actions*log(s) to the differential entropy of every policy. Shift the
@@ -247,9 +232,7 @@ class REPPO:
         self._num_actions = num_actions
         self._target_entropy_start = self.target_entropy
         self._target_entropy_final = (
-            target_entropy_final * num_actions + self._entropy_shift
-            if target_entropy_final is not None
-            else None
+            target_entropy_final * num_actions + self._entropy_shift if target_entropy_final is not None else None
         )
         self._anneal_start = int(target_entropy_anneal_start)
         self._anneal_end = int(target_entropy_anneal_end)
@@ -319,9 +302,8 @@ class REPPO:
             return
         frac = (self._iteration - self._anneal_start) / (self._anneal_end - self._anneal_start)
         frac = min(max(frac, 0.0), 1.0)
-        self.target_entropy = (
-            self._target_entropy_start
-            + frac * (self._target_entropy_final - self._target_entropy_start)
+        self.target_entropy = self._target_entropy_start + frac * (
+            self._target_entropy_final - self._target_entropy_start
         )
 
     # ------------------------------------------------------------------
@@ -373,9 +355,7 @@ class REPPO:
         # change and nothing else. Storing raw obs and re-normalizing later charged the
         # trust region for observation-statistic drift across the rollout.
         norm_obs = self._normalize(self.policy.actor_obs_normalizer, obs, update_stats=True)
-        norm_critic_obs = self._normalize(
-            self.policy.critic_obs_normalizer, critic_obs, update_stats=True
-        )
+        norm_critic_obs = self._normalize(self.policy.critic_obs_normalizer, critic_obs, update_stats=True)
 
         action = self.policy.act(norm_obs, normalized=True).detach()
         # Stored value is the reduced Q(s, a) — for logging only; not used in updates.
@@ -453,12 +433,8 @@ class REPPO:
             # Previously these were computed once at update start with
             # end-of-rollout statistics — equal in expectation, but a different
             # early-training trajectory than the reference.
-            norm_next_actor = self._normalize(
-                self.policy.actor_obs_normalizer, next_actor_obs, update_stats=True
-            )
-            norm_next_priv = self._normalize(
-                self.policy.critic_obs_normalizer, next_priv_obs, update_stats=True
-            )
+            norm_next_actor = self._normalize(self.policy.actor_obs_normalizer, next_actor_obs, update_stats=True)
+            norm_next_priv = self._normalize(self.policy.critic_obs_normalizer, next_priv_obs, update_stats=True)
             self.transition.next_observations = norm_next_actor
             self.transition.next_privileged_observations = norm_next_priv
 
@@ -466,9 +442,7 @@ class REPPO:
                 # Reference REPPO bootstraps from the ONLINE actor and critic; the
                 # per-iteration freezing of these values at collection is the target
                 # mechanism, so no polyak copy is involved.
-                next_a, next_logp, _, _ = self.policy.sample_with_log_prob(
-                    norm_next_actor, normalized=True
-                )
+                next_a, next_logp, _, _ = self.policy.sample_with_log_prob(norm_next_actor, normalized=True)
                 next_q = self.policy.evaluate_q(norm_next_priv, next_a, normalized=True)
                 next_v = next_q.view(-1, 1)
                 alpha = self.alpha_temp.detach()
@@ -538,9 +512,7 @@ class REPPO:
                 B = next_priv.shape[1] * T
                 flat_next = next_priv.reshape(B, -1)
                 flat_next_actor = self.storage.next_observations.reshape(B, -1)
-                target_a, target_logp, _, _ = self.policy.sample_with_log_prob(
-                    flat_next_actor, normalized=True
-                )
+                target_a, target_logp, _, _ = self.policy.sample_with_log_prob(flat_next_actor, normalized=True)
                 next_q = self.policy.evaluate_q(flat_next, target_a, normalized=True)
                 # Reference-exact soft-return decomposition (torchrl collect_fn):
                 # the entropy bonus enters the REWARD at full weight,
@@ -550,9 +522,7 @@ class REPPO:
                 soft_v = q_next.view(T, -1, 1)  # [T, N, 1]
                 ent_bonus = (-self.gamma * alpha * target_logp).view(T, -1, 1)  # [T, N, 1]
                 if self.aux_loss_mult > 0.0:
-                    self._aux_targets = self.policy.evaluate_q_features(
-                        flat_next, target_a, normalized=True
-                    ).detach()
+                    self._aux_targets = self.policy.evaluate_q_features(flat_next, target_a, normalized=True).detach()
                 else:
                     self._aux_targets = None
 
@@ -584,9 +554,7 @@ class REPPO:
                 # truncation use the pure next-state bootstrap (next_v); otherwise
                 # the standard (1−λ)·next_v + λ·recurr blend.
                 trunc_step = trunc[step].bool()
-                blend = torch.where(
-                    trunc_step, next_v, (1.0 - self.lam) * next_v + self.lam * recurr
-                )
+                blend = torch.where(trunc_step, next_v, (1.0 - self.lam) * next_v + self.lam * recurr)
                 recurr = soft_r + self.gamma * m * blend
                 self.storage.returns[step] = recurr
 
@@ -606,9 +574,7 @@ class REPPO:
             }
             if self.policy.is_distributional_critic:
                 c = self.policy.critic
-                self._diagnostics["frac_targets_clipped"] = (
-                    ((ret > c.v_max) | (ret < c.v_min)).float().mean().item()
-                )
+                self._diagnostics["frac_targets_clipped"] = ((ret > c.v_max) | (ret < c.v_min)).float().mean().item()
 
         # last_critic_obs is unused (we already have stored next_obs for every step,
         # including the last). Keep the runner signature compatible.
@@ -695,14 +661,6 @@ class REPPO:
             "actor_grad_norm_last": actor_gn_last,
             **getattr(self, "_diagnostics", {}),
         }
-        if getattr(self, "trudi_wandb_schema", False):
-            # Mirror our metrics under the TruDi reference's wandb key names
-            # (actor/kl, critic/qf_mean, ...) so our runs and the authors' runs
-            # overlay on the SAME wandb charts. Additive: our own keys are kept,
-            # and the runner logs any key containing "/" verbatim.
-            from safe_rl.utils.trudi_wandb_schema import add_trudi_aliases
-
-            metrics_out = add_trudi_aliases(metrics_out)
         return metrics_out
 
     def _minibatch_generator(self, num_mini_batches: int, num_epochs: int):
@@ -718,11 +676,7 @@ class REPPO:
         mini_batch_size = batch_size // num_mini_batches
 
         obs = st.observations.flatten(0, 1)
-        critic_obs = (
-            st.privileged_observations.flatten(0, 1)
-            if st.privileged_observations is not None
-            else obs
-        )
+        critic_obs = st.privileged_observations.flatten(0, 1) if st.privileged_observations is not None else obs
         actions = st.actions.flatten(0, 1)
         returns = st.returns.flatten(0, 1)
         old_mu = st.mu.flatten(0, 1)
@@ -773,9 +727,7 @@ class REPPO:
         if self.policy.is_distributional_critic:
             logits = self.policy.evaluate_q_dist(critic_obs, actions, normalized=True)
             c = self.policy.critic
-            soft_targets = self._hlgauss_embed(
-                returns.view(-1), c.v_min, c.v_max, c.num_atoms
-            ).detach()
+            soft_targets = self._hlgauss_embed(returns.view(-1), c.v_min, c.v_max, c.num_atoms).detach()
             ce = -(soft_targets * F.log_softmax(logits, dim=-1)).sum(-1)
             critic_loss = (mask * ce).sum() / denom
         else:
@@ -794,18 +746,12 @@ class REPPO:
                 # all D+1 slots — so the reward term carries weight 1/(D+1), not 1/2 —
                 # and the whole thing is masked by (1 - done) before the outer
                 # (1 - truncated) mask below.
-                pred, pred_rew = self.policy.evaluate_q_features_reward(
-                    critic_obs, actions, normalized=True
-                )
-                se = torch.cat(
-                    [(pred - aux_target).pow(2), (pred_rew - aux_reward.view(-1, 1)).pow(2)], dim=-1
-                )
+                pred, pred_rew = self.policy.evaluate_q_features_reward(critic_obs, actions, normalized=True)
+                se = torch.cat([(pred - aux_target).pow(2), (pred_rew - aux_reward.view(-1, 1)).pow(2)], dim=-1)
                 not_done = (1.0 - aux_done.view(-1, 1)).clamp_(0.0, 1.0) if aux_done is not None else 1.0
                 aux_per_sample = (not_done * se).mean(dim=-1)
             else:
-                pred = self.policy.evaluate_q_features(
-                    critic_obs, actions, normalized=True, predict=True
-                )
+                pred = self.policy.evaluate_q_features(critic_obs, actions, normalized=True, predict=True)
                 aux_per_sample = (pred - aux_target).pow(2).mean(dim=-1)
             critic_loss = critic_loss + self.aux_loss_mult * (mask * aux_per_sample).sum() / denom
 
@@ -822,9 +768,7 @@ class REPPO:
         return critic_loss.item()
 
     @staticmethod
-    def _hlgauss_embed(
-        targets: torch.Tensor, v_min: float, v_max: float, num_atoms: int
-    ) -> torch.Tensor:
+    def _hlgauss_embed(targets: torch.Tensor, v_min: float, v_max: float, num_atoms: int) -> torch.Tensor:
         """Embed scalar targets as soft categorical distributions (HL-Gauss).
 
         Bin centers at linspace(v_min, v_max, num_atoms); edges extend half a
@@ -856,9 +800,7 @@ class REPPO:
         old_mu: torch.Tensor,
         old_sigma: torch.Tensor,
     ) -> dict[str, float]:
-        action_pi, log_prob_pi, mu_new, sigma_new = self.policy.sample_with_log_prob(
-            obs, normalized=True
-        )
+        action_pi, log_prob_pi, mu_new, sigma_new = self.policy.sample_with_log_prob(obs, normalized=True)
 
         # Pathwise Q: gradient flows through ∂Q/∂a · ∂a/∂θ. Keep critic params'
         # requires_grad off through the backward so the actor pass does not
@@ -866,7 +808,7 @@ class REPPO:
         self._set_critic_grad(requires_grad=False)
         q_pi = self.policy.evaluate_q(critic_obs, action_pi, normalized=True).squeeze(-1)
 
-        primary = (self.alpha_temp.detach() * log_prob_pi - q_pi)
+        primary = self.alpha_temp.detach() * log_prob_pi - q_pi
 
         if getattr(self.policy, "squash", "none") == "tanh":
             # Tanh-squashed policy: no closed-form KL — use the reference's MC
@@ -902,9 +844,7 @@ class REPPO:
         #   "full": smooth Lagrangian penalty L = primary + α_kl·KL — the
         #     reward term stays active and α_kl (dual below) regulates step size.
         if self.kl_clip_mode == "clipped":
-            actor_loss = torch.where(
-                kl < self.desired_kl, primary, self.alpha_kl.detach() * kl
-            ).mean()
+            actor_loss = torch.where(kl < self.desired_kl, primary, self.alpha_kl.detach() * kl).mean()
         else:
             actor_loss = (primary + self.alpha_kl.detach() * kl).mean()
 

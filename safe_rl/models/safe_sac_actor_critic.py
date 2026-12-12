@@ -1,14 +1,13 @@
 from __future__ import annotations
 
+import torch
+import torch.nn as nn
 from copy import deepcopy
 from typing import Any, NoReturn
 
-import torch
-import torch.nn as nn
-
-from safe_rl.modules.action_bounds import BOUND_KEYS, uniform_in_box
 from safe_rl.models.actor import StochasticActor
 from safe_rl.models.critic import StandardCritic
+from safe_rl.modules.action_bounds import BOUND_KEYS, uniform_in_box
 from safe_rl.modules.normalization import EmpiricalNormalization
 
 
@@ -93,9 +92,16 @@ class SafeSACActorCritic(nn.Module):
                 + str([key for key in kwargs])
             )
         # Per-joint action box on the policy -> actor (see safe_rl.modules.action_bounds).
-        policy_box = {k: v for k, v in dict(action_low=action_low, action_high=action_high, action_bounds=action_bounds).items() if v is not None}
+        policy_box = {
+            k: v
+            for k, v in dict(action_low=action_low, action_high=action_high, action_bounds=action_bounds).items()
+            if v is not None
+        }
         if policy_box and any(k in actor_kwargs for k in BOUND_KEYS):
-            raise ValueError("Give the action box either on the policy (action_bounds/action_low/action_high) or in actor_kwargs, not both.")
+            raise ValueError(
+                "Give the action box either on the policy (action_bounds/action_low/action_high) or in actor_kwargs,"
+                " not both."
+            )
         actor_kwargs.update(policy_box)
         cost_critic_kwargs = deepcopy(cost_critic_kwargs) if cost_critic_kwargs is not None else {}
 
@@ -154,9 +160,7 @@ class SafeSACActorCritic(nn.Module):
         print(f"Safe SAC Reward Critic: {self.reward_critics[0]}")
 
         # Create target networks for reward critics
-        self.reward_critic_targets = nn.ModuleList(
-            deepcopy(critic) for critic in self.reward_critics
-        )
+        self.reward_critic_targets = nn.ModuleList(deepcopy(critic) for critic in self.reward_critics)
 
         # Freeze target networks
         for target in self.reward_critic_targets:
@@ -167,7 +171,9 @@ class SafeSACActorCritic(nn.Module):
         self.critic_1 = self.reward_critics[0]
         self.critic_2 = self.reward_critics[1] if num_reward_critics > 1 else self.reward_critics[0]
         self.critic_1_target = self.reward_critic_targets[0]
-        self.critic_2_target = self.reward_critic_targets[1] if num_reward_critics > 1 else self.reward_critic_targets[0]
+        self.critic_2_target = (
+            self.reward_critic_targets[1] if num_reward_critics > 1 else self.reward_critic_targets[0]
+        )
 
         # ==================== Cost Critics ====================
         cost_critic_kwargs.setdefault("hidden_dims", critic_kwargs.get("hidden_dims", [256, 256]))
@@ -187,9 +193,7 @@ class SafeSACActorCritic(nn.Module):
         print(f"Safe SAC Cost Critic (num_costs={num_costs}): {self.cost_critics[0]}")
 
         # Create target networks for cost critics
-        self.cost_critic_targets = nn.ModuleList(
-            deepcopy(critic) for critic in self.cost_critics
-        )
+        self.cost_critic_targets = nn.ModuleList(deepcopy(critic) for critic in self.cost_critics)
 
         # Freeze cost target networks
         for target in self.cost_critic_targets:
@@ -258,9 +262,7 @@ class SafeSACActorCritic(nn.Module):
         obs = self.actor_obs_normalizer(obs)
         return self.actor.log_prob(obs, actions)
 
-    def evaluate_q(
-        self, obs: torch.Tensor, actions: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    def evaluate_q(self, obs: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Evaluate Q-values for state-action pairs using both reward critics.
 
         Args:
@@ -276,9 +278,7 @@ class SafeSACActorCritic(nn.Module):
         q2 = self.critic_2(obs, actions)
         return q1, q2
 
-    def evaluate_q_target(
-        self, obs: torch.Tensor, actions: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    def evaluate_q_target(self, obs: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Evaluate Q-values using target networks.
 
         Args:
@@ -305,9 +305,7 @@ class SafeSACActorCritic(nn.Module):
             return raw
         return nn.functional.softplus(raw)
 
-    def evaluate_cost_q(
-        self, obs: torch.Tensor, actions: torch.Tensor
-    ) -> torch.Tensor:
+    def evaluate_cost_q(self, obs: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
         """Evaluate cost Q-values for state-action pairs.
 
         Args:
@@ -325,9 +323,7 @@ class SafeSACActorCritic(nn.Module):
             cost_qs = [self._cost_head(critic(obs, actions)) for critic in self.cost_critics]
             return torch.stack(cost_qs, dim=0).mean(dim=0)
 
-    def evaluate_cost_q_target(
-        self, obs: torch.Tensor, actions: torch.Tensor
-    ) -> torch.Tensor:
+    def evaluate_cost_q_target(self, obs: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
         """Evaluate cost Q-values using target networks.
 
         Args:

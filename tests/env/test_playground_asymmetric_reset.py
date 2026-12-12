@@ -1,8 +1,7 @@
 """Keep privileged reset observations available before the first runner step."""
 
-from types import SimpleNamespace
-
 import torch
+from types import SimpleNamespace
 
 from safe_rl.env.mujoco_playground_vec_env import MujocoPlaygroundVecEnv
 

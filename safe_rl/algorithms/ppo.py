@@ -5,8 +5,8 @@ import torch.nn as nn
 import torch.optim as optim
 from itertools import chain
 
-from safe_rl.models import ActorCritic
 from safe_rl.extensions.rnd import RandomNetworkDistillation
+from safe_rl.models import ActorCritic
 from safe_rl.storage import RolloutStorage
 from safe_rl.utils import string_to_callable
 
@@ -316,9 +316,7 @@ class PPO:
                 raise ValueError("PPO log probabilities and advantages must have identical sample axes")
             ratio = torch.exp(actions_log_prob_batch - old_log_prob)
             surrogate = -advantages * ratio
-            surrogate_clipped = -advantages * torch.clamp(
-                ratio, 1.0 - self.clip_param, 1.0 + self.clip_param
-            )
+            surrogate_clipped = -advantages * torch.clamp(ratio, 1.0 - self.clip_param, 1.0 + self.clip_param)
             surrogate_loss = torch.max(surrogate, surrogate_clipped).mean()
 
             # Value function loss

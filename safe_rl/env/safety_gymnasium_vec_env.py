@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Tuple
-
 import numpy as np
 import torch
+from typing import Any, Dict, Tuple
 
 import gymnasium as gym
 import safety_gymnasium
@@ -30,9 +29,7 @@ class _SafetyEnvFactory:
         self.wrappers = wrappers or []
 
     def __call__(self):
-        env = safety_gymnasium.make(
-            self.env_id, disable_env_checker=self.disable_env_checker, **self.make_kwargs
-        )
+        env = safety_gymnasium.make(self.env_id, disable_env_checker=self.disable_env_checker, **self.make_kwargs)
         for wrapper in self.wrappers:
             env = wrapper(env)
         return env
@@ -51,7 +48,7 @@ def _require_fcsrl_wrapper(name: str):
 
 
 def _fcsrl_wrapper_chain(action_repeat: int, goal_pseudo_terminal: bool) -> list:
-    """FCSRL-style treatments, both off by default (codex/fcsrl-harness-tricks.md).
+    """FCSRL-style treatments, both off by default.
 
     The goal wrapper goes inside the action repeat so a goal reached on any repeated
     step is OR-ed into that agent step's ``pseudo_terminated``.
@@ -161,6 +158,7 @@ class SafetyGymnasiumVecEnv(VecEnv):
                         for w in _chain:
                             env = w(env)
                         return env
+
                     make_kwargs["wrappers"] = _compose
 
             self.env = safety_gymnasium.vector.make(env_id, num_envs=num_envs, **make_kwargs)
@@ -296,9 +294,7 @@ class SafetyGymnasiumVecEnv(VecEnv):
         # present only on steps where at least one env reached its goal.
         goal_met = info.get("goal_met")
         if goal_met is not None:
-            self._goals_in_episode += torch.as_tensor(
-                np.asarray(goal_met, dtype=np.float32), device=self.device
-            )
+            self._goals_in_episode += torch.as_tensor(np.asarray(goal_met, dtype=np.float32), device=self.device)
 
         self.episode_length_buf += 1
         self._reward_in_episode += rewards_tensor
@@ -355,6 +351,7 @@ class SafetyGymnasiumVecEnv(VecEnv):
             if self.num_envs == 1:
                 return frames[0]
             import numpy as np
+
             return np.stack(frames, axis=0)
         return self.env.render()
 
@@ -368,9 +365,7 @@ class SafetyGymnasiumVecEnv(VecEnv):
         """
         if not self._dict_obs:
             return torch.as_tensor(obs, device=self.device, dtype=torch.float32), None
-        state = np.concatenate(
-            [np.asarray(obs[k]).reshape(self.num_envs, -1) for k in self._state_keys], axis=1
-        )
+        state = np.concatenate([np.asarray(obs[k]).reshape(self.num_envs, -1) for k in self._state_keys], axis=1)
         state_tensor = torch.as_tensor(state, device=self.device, dtype=torch.float32)
         vision_tensor = None
         if self._vision_key in obs:
@@ -469,9 +464,7 @@ class SafetyGymnasiumVecEnv(VecEnv):
                     true_costs = np.asarray(vals)[mask]
             else:  # object array of per-env dicts (None where not done)
                 true_costs = [
-                    fi["true_episode_cost"]
-                    for fi in final_info
-                    if isinstance(fi, dict) and "true_episode_cost" in fi
+                    fi["true_episode_cost"] for fi in final_info if isinstance(fi, dict) and "true_episode_cost" in fi
                 ]
             if len(true_costs):
                 extras.setdefault("log", {})["true_episode_cost"] = torch.as_tensor(
@@ -509,8 +502,3 @@ class SafetyGymnasiumVecEnv(VecEnv):
                 # mode the finished episode ran under -- which is what the bootstrap needs.
                 extras["final_observation"] = self._append_risk(torch.as_tensor(stacked, device=self.device))
         return extras
-
-
-
-
-

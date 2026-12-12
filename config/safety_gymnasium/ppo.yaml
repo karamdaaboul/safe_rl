@@ -84,7 +84,7 @@ runner:
     # -- logging writer
     logger: wandb  # tensorboard, wandb
     wandb_project: SafeRL
-    wandb_entity: uqerh-kit
+    wandb_entity: null  # your W&B entity; null uses your default
     # -- load and resuming
     load_run: -1  # -1 means load latest run
     resume_path: null  # updated from load_run and checkpoint

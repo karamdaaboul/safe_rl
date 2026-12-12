@@ -50,11 +50,13 @@ def _emit(log, it=0):
 
 def test_metric_absent_from_the_first_entry_is_still_emitted() -> None:
     # Step 1 has only the per-step curriculum key; goals arrive later, on episode end.
-    log = _logger_with([
-        {"cost_limit": 60.0},
-        {"cost_limit": 60.0},
-        {"cost_limit": 50.0, "goals_reached": torch.tensor([4.0, 6.0])},
-    ])
+    log = _logger_with(
+        [
+            {"cost_limit": 60.0},
+            {"cost_limit": 60.0},
+            {"cost_limit": 50.0, "goals_reached": torch.tensor([4.0, 6.0])},
+        ]
+    )
     _emit(log)
     assert "Episode/goals_reached" in log.writer.scalars
     assert log.writer.scalars["Episode/goals_reached"] == pytest.approx(5.0)
@@ -62,9 +64,11 @@ def test_metric_absent_from_the_first_entry_is_still_emitted() -> None:
 
 
 def test_all_keys_present_still_works() -> None:
-    log = _logger_with([
-        {"goals_reached": torch.tensor([2.0])},
-        {"goals_reached": torch.tensor([4.0])},
-    ])
+    log = _logger_with(
+        [
+            {"goals_reached": torch.tensor([2.0])},
+            {"goals_reached": torch.tensor([4.0])},
+        ]
+    )
     _emit(log)
     assert log.writer.scalars["Episode/goals_reached"] == pytest.approx(3.0)

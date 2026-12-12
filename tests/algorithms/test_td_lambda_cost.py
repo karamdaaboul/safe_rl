@@ -18,12 +18,26 @@ OBS, ACT = 4, 2
 
 
 def _store(costs, dones, n_step=2, cost_n_step=6):
-    s = ReplayStorage(num_envs=1, max_size=64, obs_shape=[OBS], action_shape=[ACT],
-                      n_step=n_step, gamma=0.99, cost_gamma=1.0, cost_n_step=cost_n_step)
+    s = ReplayStorage(
+        num_envs=1,
+        max_size=64,
+        obs_shape=[OBS],
+        action_shape=[ACT],
+        n_step=n_step,
+        gamma=0.99,
+        cost_gamma=1.0,
+        cost_n_step=cost_n_step,
+    )
     for i, (c, d) in enumerate(zip(costs, dones)):
-        s.add(torch.full((1, OBS), float(i)), torch.zeros(1, ACT), torch.zeros(1),
-              torch.full((1,), float(d)), torch.full((1, OBS), float(i + 1)),
-              costs=torch.full((1, 1), float(c)), bootstrap=torch.zeros(1, 1))
+        s.add(
+            torch.full((1, OBS), float(i)),
+            torch.zeros(1, ACT),
+            torch.zeros(1),
+            torch.full((1,), float(d)),
+            torch.full((1, OBS), float(i + 1)),
+            costs=torch.full((1, 1), float(c)),
+            bootstrap=torch.zeros(1, 1),
+        )
     return s
 
 
@@ -67,8 +81,14 @@ def test_cost_window_absent_by_default_so_existing_algorithms_are_untouched() ->
     s = ReplayStorage(num_envs=1, max_size=64, obs_shape=[OBS], action_shape=[ACT], n_step=2, gamma=0.99)
     assert s.cost_n_step == s.n_step and s.window_len == 2
     for i in range(8):
-        s.add(torch.zeros(1, OBS), torch.zeros(1, ACT), torch.zeros(1), torch.zeros(1),
-              torch.zeros(1, OBS), costs=torch.zeros(1, 1))
+        s.add(
+            torch.zeros(1, OBS),
+            torch.zeros(1, ACT),
+            torch.zeros(1),
+            torch.zeros(1),
+            torch.zeros(1, OBS),
+            costs=torch.zeros(1, 1),
+        )
     b = s._gather_n_step(torch.zeros(1, dtype=torch.long), torch.zeros(1, dtype=torch.long))
     assert "cost_window_returns" not in b
 
@@ -101,10 +121,7 @@ def test_target_weights_actually_reweight() -> None:
 def test_target_weight_shape_mismatch_is_rejected() -> None:
     tau = (torch.arange(4, dtype=torch.float32) + 0.5) / 4
     with pytest.raises(ValueError, match="target_weights"):
-        quantile_huber_loss(torch.zeros(2, 4), torch.zeros(2, 6), tau, 1.0,
-                            target_weights=torch.full((2, 5), 0.2))
+        quantile_huber_loss(torch.zeros(2, 4), torch.zeros(2, 6), tau, 1.0, target_weights=torch.full((2, 5), 0.2))
 
 
 # -- end to end --------------------------------------------------------------------------------
-
-

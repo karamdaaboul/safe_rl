@@ -3,15 +3,8 @@
 Env ids use the ``ManiSkill`` prefix, e.g. ``ManiSkillPickCube-v1`` -> the
 ManiSkill task ``PickCube-v1``.
 
-Why this exists: TruDi (arXiv 2606.15260) reports its diffusion policy solving
-ManiSkill manipulation tasks that *require an actual grasp* (PickCube-v1,
-StackCube-v1, PullCubeTool-v1; Fig. 4/11). Our REPPO-DIME port fails to grasp on
-mjlab `Lift-Cube-Yam-Grasp` while PPO solves it, and the parity test only proves
-the DIME **actor** is bit-identical to the reference — it does not cover the
-REPPO collection/critic path in combination with a diffusion actor. Running the
-paper's own grasping benchmark is therefore the control that separates
-"the mjlab env defeats REPPO's critic bootstrap" from "our integration has a
-defect". See codex/reppo-dime-integration.md.
+The env handling follows the TruDi reference (arXiv 2606.15260), which reports
+results on ManiSkill grasping tasks (PickCube-v1, StackCube-v1, PullCubeTool-v1).
 
 Truncation semantics (the subtle bit): ManiSkill bootstraps on ``terminated``
 where mujoco-playground bootstraps on ``truncated``. The reference's own wrapper
@@ -23,9 +16,8 @@ getting it wrong silently changes the return target on every successful episode.
 
 from __future__ import annotations
 
-from typing import Any
-
 import torch
+from typing import Any
 
 from .vec_env import VecEnv
 
@@ -64,7 +56,7 @@ class ManiSkillVecEnv(VecEnv):
 
         assert env_id.startswith("ManiSkill"), env_id
         self.env_id = env_id
-        task_id = env_id[len("ManiSkill"):]
+        task_id = env_id[len("ManiSkill") :]
 
         self.num_envs = int(num_envs)
         self.device = torch.device(device)

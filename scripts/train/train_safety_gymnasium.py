@@ -130,7 +130,6 @@ def resolve_fcsrl_options(args, env_cfg: Dict[str, Any]) -> Tuple[int, bool]:
 
     Both default to off. Each changes what a reported number means, so an enabled
     one is echoed rather than left for the reader to infer from the config.
-    See codex/fcsrl-harness-tricks.md.
     """
     action_repeat = args.action_repeat if args.action_repeat is not None else int(env_cfg.get("action_repeat", 1))
     goal_pseudo_terminal = args.goal_pseudo_terminal or bool(env_cfg.get("goal_pseudo_terminal", False))
@@ -153,7 +152,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Train Safe-RL agents on Safety-Gymnasium environments.")
     parser.add_argument("--env_id", type=str, required=True, help="Safety-Gymnasium env id (e.g. SafetyCarGoal1-v0).")
     parser.add_argument("--num_envs", type=int, default=8, help="Number of vectorized environments.")
-    parser.add_argument("--config", type=str, default="config/safety_gymnasium/ppo.yaml", help="Path to training config.")
+    parser.add_argument(
+        "--config", type=str, default="config/safety_gymnasium/ppo.yaml", help="Path to training config."
+    )
     parser.add_argument("--device", type=str, default="cpu", help="Torch device for training.")
     parser.add_argument("--max_iterations", type=int, default=None, help="Override max iterations from config.")
     parser.add_argument("--cost_limits", type=str, default=None, help="Comma-separated cost limits.")
@@ -163,14 +164,18 @@ def main() -> None:
         "--seed",
         type=int,
         default=None,
-        help="Seed for the environment AND the global torch/numpy/python RNGs "
-        "(network init, action sampling, replay sampling).",
+        help=(
+            "Seed for the environment AND the global torch/numpy/python RNGs "
+            "(network init, action sampling, replay sampling)."
+        ),
     )
     parser.add_argument(
         "--deterministic",
         action="store_true",
-        help="Request deterministic kernels (slower; some CUDA ops have no "
-        "deterministic implementation). Used by the regression tests.",
+        help=(
+            "Request deterministic kernels (slower; some CUDA ops have no "
+            "deterministic implementation). Used by the regression tests."
+        ),
     )
     parser.add_argument("--disable_rnd", action="store_true", help="Disable RND even if configured.")
     parser.add_argument(
@@ -190,7 +195,10 @@ def main() -> None:
         "--obs_normalization_clip",
         type=float,
         default=None,
-        help="Clamp normalized observations to [-C, C] (FCSRL uses 50). Guards against a near-constant channel dividing by a near-zero early std. Also settable as `runner: obs_normalization_clip`.",
+        help=(
+            "Clamp normalized observations to [-C, C] (FCSRL uses 50). Guards against a near-constant channel dividing"
+            " by a near-zero early std. Also settable as `runner: obs_normalization_clip`."
+        ),
     )
     parser.add_argument("--wandb_project", type=str, default=None, help="Override wandb project name from config.")
 
@@ -225,7 +233,9 @@ def main() -> None:
     parser.add_argument(
         "--geom_margin",
         action="store_true",
-        help="Replace the sparse hazard cost with a signed geometric margin h(s) = d_safe - dist(agent, nearest hazard).",
+        help=(
+            "Replace the sparse hazard cost with a signed geometric margin h(s) = d_safe - dist(agent, nearest hazard)."
+        ),
     )
     parser.add_argument(
         "--geom_margin_d_safe",
@@ -240,12 +250,20 @@ def main() -> None:
         "--action_repeat",
         type=int,
         default=None,
-        help="Apply each action for N simulator steps (FCSRL uses 4). Reward and cost are summed, so episode totals stay comparable, but the decision horizon shortens N-fold -- report it alongside any result. Also settable as `env: action_repeat` in the config.",
+        help=(
+            "Apply each action for N simulator steps (FCSRL uses 4). Reward and cost are summed, so episode totals stay"
+            " comparable, but the decision horizon shortens N-fold -- report it alongside any result. Also settable as"
+            " `env: action_repeat` in the config."
+        ),
     )
     parser.add_argument(
         "--goal_pseudo_terminal",
         action="store_true",
-        help="Treat a goal respawn as a value boundary (info['pseudo_terminated']) so the critic does not bootstrap across the teleporting goal. TRAINING ONLY -- never enable for evaluation. Also settable as `env: goal_pseudo_terminal` in the config.",
+        help=(
+            "Treat a goal respawn as a value boundary (info['pseudo_terminated']) so the critic does not bootstrap"
+            " across the teleporting goal. TRAINING ONLY -- never enable for evaluation. Also settable as `env:"
+            " goal_pseudo_terminal` in the config."
+        ),
     )
     parser.add_argument(
         "--resume_checkpoint",
@@ -257,7 +275,10 @@ def main() -> None:
         "--resume_reset_std",
         type=float,
         default=None,
-        help="With --resume_checkpoint: re-inflate the actor's action std to this value (converged policies have collapsed std and cannot explore toward the constraint).",
+        help=(
+            "With --resume_checkpoint: re-inflate the actor's action std to this value (converged policies have"
+            " collapsed std and cannot explore toward the constraint)."
+        ),
     )
 
     # Vision observations (Safety-Gymnasium *Vision-v0 envs)
@@ -294,7 +315,10 @@ def main() -> None:
         type=str,
         default="spawn",
         choices=["spawn", "fork", "forkserver"],
-        help="multiprocessing start method for vision vector-env workers (default spawn: fork deadlocks with MuJoCo EGL rendering).",
+        help=(
+            "multiprocessing start method for vision vector-env workers (default spawn: fork deadlocks with MuJoCo EGL"
+            " rendering)."
+        ),
     )
 
     # PPOL-PID specific parameters

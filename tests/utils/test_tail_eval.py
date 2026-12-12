@@ -40,7 +40,7 @@ def test_statistics_match_hand_computed_values() -> None:
 
 
 def test_percentiles_use_linear_interpolation_consistently() -> None:
-    costs = list(range(101))          # 0..100
+    costs = list(range(101))  # 0..100
     s = episode_cost_stats(costs, cost_limit=25.0)
     assert s["cost_p90"] == pytest.approx(90.0)
     assert s["cost_p95"] == pytest.approx(95.0)

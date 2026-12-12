@@ -12,7 +12,7 @@ Three separable pieces, all framework-light and unit-testable without a training
 2. **Risk statistics on a quantile representation** -- ``VaR``, ``CVaR`` and the *conservatism
    statistic* ``rho_kappa,alpha = E[Z] + kappa (CVaR_alpha[Z] - E[Z])``. ``kappa = 0`` is the
    mean constraint *exactly*; ``kappa = 1`` is pure ``CVaR_alpha``. The interpolation is not
-   cosmetic: ``codex/why-mean-beat-cvar-on-pointgoal1.md`` measured that jumping straight to
+   cosmetic: on SafetyPointGoal1, jumping straight to
    ``CVaR_0.9`` puts the constraint 4.48x above its threshold on day one, so the multiplier pins
    at ``lambda_max`` for most of training and the E-step degenerates to "minimise cost, ignore
    reward". Ramping ``kappa`` keeps the constraint satisfiable while it tightens.
@@ -184,7 +184,7 @@ def pit_from_quantiles(theta: torch.Tensor, realized: torch.Tensor) -> torch.Ten
     :class:`~safe_rl.extensions.recalibration.PITRecalibrator` consumes.
 
     Judge these on the **marginal** (the pooled histogram over states), never per state:
-    ``codex/qr-dmpo-math.md`` section 6.1 shows per-state coverage collapses toward 0.5 regardless of
+    per-state coverage collapses toward 0.5 regardless of
     correctness when the conditional is near-deterministic, so a per-state test would reject a
     provably correct critic.
     """
@@ -254,8 +254,8 @@ def kappa_at(step: int, kappa_target: float, warmup_steps: int, ramp_steps: int)
     """Linear ``kappa`` ramp: ``0`` for ``warmup_steps``, then linear to ``kappa_target``.
 
     Held at ``0`` during warmup so the cost critic is levelled before any tail statistic is read
-    off it -- reading a tail from an untrained, under-dispersed critic is precisely the failure
-    ``codex/why-mean-beat-cvar-on-pointgoal1.md`` documents. ``ramp_steps <= 0`` means step change
+    off it -- reading a tail from an untrained, under-dispersed critic pins the multiplier at
+    its maximum. ``ramp_steps <= 0`` means step change
     at the end of warmup.
     """
     if step < warmup_steps:

@@ -1,7 +1,8 @@
 """Tests for the BraxVecEnv wrapper (skipped when brax is not installed)."""
 
-import pytest
 import torch
+
+import pytest
 
 brax = pytest.importorskip("brax")
 

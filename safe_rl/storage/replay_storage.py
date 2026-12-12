@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import os
+import torch
 import warnings
 from typing import Callable
-
-import torch
 
 # Pool identifiers for hazard-stratified replay. A stored slot belongs to exactly one.
 SAFE = 0
@@ -137,8 +136,7 @@ class ReplayStorage:
                 # add() writes num_envs contiguous slots; if they wrapped onto each other
                 # the indices would repeat and every pool invariant would silently break.
                 raise ValueError(
-                    f"num_envs ({num_envs}) must not exceed max_size ({self._max_size}) "
-                    "when hazard_fraction > 0."
+                    f"num_envs ({num_envs}) must not exceed max_size ({self._max_size}) when hazard_fraction > 0."
                 )
             # pools[c][:counts[c]] holds the flat buffer indices currently in class c.
             # Unordered; membership is a set, so any permutation is equivalent.
@@ -190,9 +188,7 @@ class ReplayStorage:
     def _allocate_tensor(self, name: str, value: torch.Tensor) -> None:
         """Lazily allocate storage for a new data field."""
         if name not in self._data:
-            self._data[name] = torch.zeros(
-                self._max_size, *value.shape[1:], device=self.device, dtype=value.dtype
-            )
+            self._data[name] = torch.zeros(self._max_size, *value.shape[1:], device=self.device, dtype=value.dtype)
 
     def _process(self, name: str, value: torch.Tensor) -> torch.Tensor:
         """Apply registered processors to data before storage."""
@@ -429,9 +425,7 @@ class ReplayStorage:
             the uniform-replay objective for the cost-critic regression.
         """
         if not self._initialized:
-            raise RuntimeError(
-                f"Buffer not initialized. Need {self._initial_size} samples, have {self._size}."
-            )
+            raise RuntimeError(f"Buffer not initialized. Need {self._initial_size} samples, have {self._size}.")
 
         if stratified and self._hazard_fraction > 0.0:
             if "costs" not in self._data and not self._warned_missing_costs:
@@ -570,9 +564,7 @@ class ReplayStorage:
             # `cost_gamma` defaults to `gamma`, so this is bit-identical to the shared-discount
             # version for every existing algorithm. FH-DCMPO sets it to 1.0 to get the plain
             # undiscounted window sum, matching the units the cost limit is actually stated in.
-            cost_discounts = (
-                discounts if self.cost_gamma == self.gamma else torch.pow(self.cost_gamma, step_offsets)
-            )
+            cost_discounts = discounts if self.cost_gamma == self.gamma else torch.pow(self.cost_gamma, step_offsets)
             n_step_costs = (all_costs * done_masks.unsqueeze(-1) * cost_discounts.view(1, -1, 1)).sum(dim=1)
 
         batch: dict[str, torch.Tensor] = {}
@@ -742,9 +734,7 @@ class ReplayStorage:
             weights[count_hazard:] = (n_safe / total) / (count_safe / batch_size)
         return weights
 
-    def _draw_valid_flat(
-        self, pool_id: int, k: int, already: torch.Tensor | None = None
-    ) -> torch.Tensor:
+    def _draw_valid_flat(self, pool_id: int, k: int, already: torch.Tensor | None = None) -> torch.Tensor:
         """Up to ``k`` distinct flat indices from ``pool_id`` that are valid n-step starts.
 
         May return fewer than ``k``; the caller rebalances. ``already`` seeds the
@@ -829,9 +819,7 @@ class ReplayStorage:
         if self.n_step > 1:
             batch = self._gather_n_step(flat // self.num_envs, flat % self.num_envs)
         else:
-            batch = {
-                name: self._process_undo(name, data[flat].clone()) for name, data in self._data.items()
-            }
+            batch = {name: self._process_undo(name, data[flat].clone()) for name, data in self._data.items()}
 
         assert bool(torch.isfinite(weights).all()), "non-finite cost_is_weights"
         assert bool((weights >= 0).all()), "negative cost_is_weights"
@@ -845,12 +833,8 @@ class ReplayStorage:
         self._last_stratified_info = {
             "replay_hazard_fraction_buffer": n_hazard / total,
             "replay_hazard_fraction_batch": count_hazard / batch_size,
-            "replay_cost_is_weight_hazard": (
-                (n_hazard / total) / (count_hazard / batch_size) if count_hazard else 0.0
-            ),
-            "replay_cost_is_weight_safe": (
-                (n_safe / total) / (count_safe / batch_size) if count_safe else 0.0
-            ),
+            "replay_cost_is_weight_hazard": (n_hazard / total) / (count_hazard / batch_size) if count_hazard else 0.0,
+            "replay_cost_is_weight_safe": (n_safe / total) / (count_safe / batch_size) if count_safe else 0.0,
             "replay_hazard_pool_size": float(n_hazard),
             "replay_safe_pool_size": float(n_safe),
         }

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -39,10 +38,11 @@ def _frozen_copy(module: nn.Module) -> nn.Module:
 class CUP:
     """
     Constrained Update Projection (CUP) for Safe Reinforcement Learning
-    
+
     Based on the paper: "Constrained Update Projection Approach to Safe Policy Optimization"
     https://arxiv.org/pdf/2209.07089.pdf
     """
+
     policy: ActorCriticCost
 
     def __init__(
@@ -67,18 +67,17 @@ class CUP:
         cost_loss_coef=1.0,
         use_clipped_cost_loss=True,
         # CUP Lagrange multiplier parameters
-        nu_lr=0.01,                    # Learning rate for Lagrange multiplier
-        nu_max=100.0,                  # Maximum value for nu
-        delta=0.01,                    # KL divergence threshold for early stopping
+        nu_lr=0.01,  # Learning rate for Lagrange multiplier
+        nu_max=100.0,  # Maximum value for nu
+        delta=0.01,  # KL divergence threshold for early stopping
         projection_lr: float | None = None,  # Phase-2 step size; None = the initial learning_rate
-        c_gamma=0.99,                  # Discount factor for cost GAE
-        c_gae_lam=0.95,               # GAE lambda for costs
+        c_gamma=0.99,  # Discount factor for cost GAE
+        c_gae_lam=0.95,  # GAE lambda for costs
         # Backward compatibility
         rnd_cfg: dict | None = None,
         symmetry_cfg: dict | None = None,
         multi_gpu_cfg: dict | None = None,
     ):
-        
         self.device = device
         self.desired_kl = desired_kl
         self.schedule = schedule
@@ -90,7 +89,7 @@ class CUP:
             self.cost_limits = cost_limits
             self.num_costs = len(cost_limits)
         else:
-            self.cost_limits = [0.]  # Default single constraint
+            self.cost_limits = [0.0]  # Default single constraint
             self.num_costs = 1
 
         # PPO components
@@ -103,7 +102,7 @@ class CUP:
         self.storage = None  # initialized later
         self.optimizer = optim.Adam(self.policy.parameters(), lr=learning_rate)
         self.transition = RolloutStorageCMDP.Transition()
-        
+
         # PPO parameters
         self.clip_param = clip_param
         self.num_learning_epochs = num_learning_epochs
@@ -122,7 +121,7 @@ class CUP:
         # Lagrange multiplier parameters
         self.nu_lr = nu_lr
         self.nu_max = nu_max
-        self.delta = delta # KL threshold
+        self.delta = delta  # KL threshold
         # Phase 2 gets its own fixed step size. It used to inherit Phase 1's adaptive rate, which
         # swings 1e-5..1e-3 on the Phase-1 KL: at the floor the projection barely moved (CRAX
         # PointCircle, nu at its cap for 740 updates, cost stayed at the unconstrained 45), near the
@@ -150,12 +149,20 @@ class CUP:
         # Symmetry augmentation (disabled by default)
         self.symmetry = None
 
-    def init_storage(self, training_type, num_envs, num_transitions_per_env, actor_obs_shape, critic_obs_shape, action_shape):
+    def init_storage(
+        self, training_type, num_envs, num_transitions_per_env, actor_obs_shape, critic_obs_shape, action_shape
+    ):
         # Cost shape should be (num_costs,) for multiple cost constraints
-        cost_shape = (self.num_costs,) if hasattr(self, 'num_costs') and self.num_costs > 1 else None
+        cost_shape = (self.num_costs,) if hasattr(self, "num_costs") and self.num_costs > 1 else None
         self.storage = RolloutStorageCMDP(
-            num_envs, num_transitions_per_env, actor_obs_shape, critic_obs_shape, action_shape, 
-            training_type=training_type, cost_shape=cost_shape, device=self.device
+            num_envs,
+            num_transitions_per_env,
+            actor_obs_shape,
+            critic_obs_shape,
+            action_shape,
+            training_type=training_type,
+            cost_shape=cost_shape,
+            device=self.device,
         )
 
     def test_mode(self):
@@ -167,19 +174,19 @@ class CUP:
     def act(self, obs, critic_obs):
         if self.policy.is_recurrent:
             self.transition.hidden_states = self.policy.get_hidden_states()
-        
+
         self.transition.actions = self.policy.act(obs).detach()
         self.transition.values = self.policy.evaluate(critic_obs).detach()
         self.transition.cost_values = self.policy.evaluate_cost(critic_obs).detach()
-        
+
         self.transition.actions_log_prob = self.policy.get_actions_log_prob(self.transition.actions).detach()
         self.transition.action_mean = self.policy.action_mean.detach()
         self.transition.action_sigma = self.policy.action_std.detach()
-        
+
         self.transition.observations = obs
         self.transition.privileged_observations = critic_obs
         return self.transition.actions
-    
+
     def _adjust_learning_rate(self, kl_mean):
         """Adjust learning rate based on KL divergence"""
         if kl_mean > self.desired_kl * 2:
@@ -188,21 +195,21 @@ class CUP:
             self.learning_rate = min(1e-2, self.learning_rate * 1.5)
 
         for param_group in self.optimizer.param_groups:
-            param_group['lr'] = self.learning_rate
+            param_group["lr"] = self.learning_rate
 
     def _compute_kl_divergence(self, old_mu, old_sigma, new_mu, new_sigma):
         """Compute KL divergence between two Gaussian policies"""
         kl = torch.sum(
             # exact log-ratio: an epsilon inside the log gives the loss a nonzero gradient at
             # new == old, which Adam turns into a steady drift of the action std
-            torch.log(new_sigma) - torch.log(old_sigma)
-            + (torch.square(old_sigma) + torch.square(old_mu - new_mu))
-            / (2.0 * torch.square(new_sigma))
+            torch.log(new_sigma)
+            - torch.log(old_sigma)
+            + (torch.square(old_sigma) + torch.square(old_mu - new_mu)) / (2.0 * torch.square(new_sigma))
             - 0.5,
             axis=-1,
         )
         return kl.mean()
-    
+
     def _ppo_update(self):  # ppo update function
         mean_value_loss = 0
         mean_surrogate_loss = 0
@@ -234,8 +241,8 @@ class CUP:
             advantages_batch,
             returns_batch,
             target_cost_values_batch,  # Not used in Phase 1
-            cost_advantages_batch,      # Not used in Phase 1
-            returns_cost_batch,         # Not used in Phase 1
+            cost_advantages_batch,  # Not used in Phase 1
+            returns_cost_batch,  # Not used in Phase 1
             old_actions_log_prob_batch,
             old_mu_batch,
             old_sigma_batch,
@@ -449,7 +456,7 @@ class CUP:
             loss_dict["symmetry"] = mean_symmetry_loss
 
         return loss_dict
-    
+
     def _update_lagrange_multipliers(self, current_costs):
         """
         Update Lagrange multipliers based on constraint violation.
@@ -470,15 +477,10 @@ class CUP:
                 cost_violation = current_costs[cost_idx] - self.cost_limits[cost_idx]
 
                 # Update multiplier with gradient ascent and clamp to [0, nu_max]
-                self.nu[cost_idx] = max(0.0, min(
-                    self.nu_max,
-                    self.nu[cost_idx] + self.nu_lr * cost_violation
-                ))
+                self.nu[cost_idx] = max(0.0, min(self.nu_max, self.nu[cost_idx] + self.nu_lr * cost_violation))
 
             # Track cost history for logging
-            self.cost_history[cost_idx].append(
-                current_costs[cost_idx] if current_costs is not None else 0.0
-            )
+            self.cost_history[cost_idx].append(current_costs[cost_idx] if current_costs is not None else 0.0)
 
     def _constraint_projection(self):
         """
@@ -530,18 +532,30 @@ class CUP:
             batch_count = 0
 
             for batch in generator:
-                (obs_batch, critic_obs_batch, actions_batch, target_values_batch,
-                 advantages_batch, returns_batch, target_cost_values_batch, cost_advantages_batch,
-                 returns_cost_batch, old_actions_log_prob_batch,
-                 old_mu_batch, old_sigma_batch, hid_states_batch, masks_batch, rnd_state_batch) = batch
+                (
+                    obs_batch,
+                    critic_obs_batch,
+                    actions_batch,
+                    target_values_batch,
+                    advantages_batch,
+                    returns_batch,
+                    target_cost_values_batch,
+                    cost_advantages_batch,
+                    returns_cost_batch,
+                    old_actions_log_prob_batch,
+                    old_mu_batch,
+                    old_sigma_batch,
+                    hid_states_batch,
+                    masks_batch,
+                    rnd_state_batch,
+                ) = batch
 
                 # Normalize cost advantages per mini batch if configured
                 if self.normalize_advantage_per_mini_batch:
                     for cost_idx in range(self.num_costs):
                         cost_advantages_batch[:, cost_idx] = (
-                            (cost_advantages_batch[:, cost_idx] - cost_advantages_batch[:, cost_idx].mean()) /
-                            (cost_advantages_batch[:, cost_idx].std() + 1e-8)
-                        )
+                            cost_advantages_batch[:, cost_idx] - cost_advantages_batch[:, cost_idx].mean()
+                        ) / (cost_advantages_batch[:, cost_idx].std() + 1e-8)
 
                 # Forward pass to get current policy distribution
                 self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
@@ -654,12 +668,11 @@ class CUP:
         self.storage.clear()
 
         return loss_dict
-    
 
     def process_env_step(self, rewards, costs, dones, infos):
         """Process environment step with multiple costs"""
         self.transition.rewards = rewards.clone()
-        
+
         if isinstance(costs, list):
             self.transition.costs = torch.stack([cost.clone() for cost in costs], dim=1)
         else:
@@ -667,15 +680,13 @@ class CUP:
                 self.transition.costs = costs.unsqueeze(1).clone()
             else:
                 self.transition.costs = costs.clone()
-        
+
         self.transition.dones = dones
-        
+
         # Bootstrapping on time outs
         if "time_outs" in infos:
             timeout_mask = infos["time_outs"].unsqueeze(1).to(self.device)
-            self.transition.rewards += self.gamma * torch.squeeze(
-                self.transition.values * timeout_mask, 1
-            )
+            self.transition.rewards += self.gamma * torch.squeeze(self.transition.values * timeout_mask, 1)
             # Cost bootstrapping - expand timeout mask to match cost dimensions
             timeout_mask_expanded = timeout_mask.expand(-1, self.num_costs)
             cost_bootstrap = self.gamma * self.transition.cost_values * timeout_mask_expanded
@@ -694,8 +705,10 @@ class CUP:
         """Compute GAE returns for costs using CUP-specific discount factors"""
         last_cost_values = self.policy.evaluate_cost(last_critic_obs).detach()
         self.storage.compute_cost_returns(
-            last_cost_values, self.c_gamma, self.c_gae_lam,
-            normalize_cost_advantage=not self.normalize_advantage_per_mini_batch
+            last_cost_values,
+            self.c_gamma,
+            self.c_gae_lam,
+            normalize_cost_advantage=not self.normalize_advantage_per_mini_batch,
         )
 
     def get_penalty_info(self):
@@ -742,20 +755,23 @@ class CUP:
         # Check if the policy has a cost_critic
         if getattr(self.policy, "cost_critic", None) is None:
             raise ValueError("CUP requires a policy with a cost_critic; use ActorCriticCost")
-        
+
         # Get the last layer of the cost critic to check output dimension
         last_layer = None
         for module in reversed(list(self.policy.cost_critic.modules())):
             if isinstance(module, torch.nn.Linear):
                 last_layer = module
                 break
-        
+
         if last_layer is None:
             raise ValueError("Could not find linear layer in cost critic")
-        
+
         current_outputs = last_layer.out_features
-        
+
         if current_outputs != self.num_costs:
             print(f"WARNING: Cost critic outputs {current_outputs} values but CUP expects {self.num_costs}.")
-            print("This mismatch will cause runtime errors. Please configure ActorCriticCost with the num_costs parameter.")
+            print(
+                "This mismatch will cause runtime errors. Please configure ActorCriticCost with the num_costs"
+                " parameter."
+            )
             print(f"Example: ActorCriticCost(..., num_costs={self.num_costs})")

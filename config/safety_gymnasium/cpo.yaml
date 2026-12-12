@@ -53,7 +53,7 @@ runner:
   run_name: ""
   logger: wandb
   wandb_project: SafeRL
-  wandb_entity: uqerh-kit
+  wandb_entity: null  # your W&B entity; null uses your default
   load_run: -1
   resume_path: null
   checkpoint: -1

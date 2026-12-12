@@ -4,10 +4,10 @@ Adapted from agxcave commit 9a4a35c's terminal-observation regression checks.
 The fake env deliberately resets before observing, as the installed mjlab does.
 """
 
+import torch
 from types import SimpleNamespace
 
 import pytest
-import torch
 
 from safe_rl.algorithms import SAC
 from safe_rl.env.mjlab_vec_env import MjlabVecEnv

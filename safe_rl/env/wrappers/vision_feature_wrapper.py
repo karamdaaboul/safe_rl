@@ -22,10 +22,9 @@ shared CNN.
 
 from __future__ import annotations
 
-from typing import Any
-
 import torch
 import torch.nn.functional as F
+from typing import Any
 
 from ..vec_env import VecEnv
 
@@ -45,7 +44,7 @@ class VisionFeatureWrapper(VecEnv):
             ``extras["observations"]["vision"]``.
         encoder: ``"resnet18"`` (ImageNet, 512-d) or ``"dinov2_vits14"`` (384-d).
         encoder_weights: Optional local checkpoint path (state dict) to load
-            instead of downloading — needed on offline machines (JUWELS).
+            instead of downloading — needed on offline machines.
         proprio_keys: State keys to append to the encoder features. Defaults to
             all non-lidar/compass keys of the inner env.
         use_amp: Run the encoder under fp16 autocast (CUDA only).
@@ -82,9 +81,7 @@ class VisionFeatureWrapper(VecEnv):
                 "(e.g. SafetyGymnasiumVecEnv on a *Vision-v0 env with vision=True)."
             )
         if proprio_keys is None:
-            proprio_keys = [
-                k for k in obs_key_slices if not k.endswith(_NONPROPRIO_SUFFIXES)
-            ]
+            proprio_keys = [k for k in obs_key_slices if not k.endswith(_NONPROPRIO_SUFFIXES)]
         unknown = [k for k in proprio_keys if k not in obs_key_slices]
         if unknown:
             raise ValueError(f"Unknown proprio keys {unknown}; available: {list(obs_key_slices)}")
@@ -114,9 +111,7 @@ class VisionFeatureWrapper(VecEnv):
                 net = torchvision.models.resnet18()
                 net.load_state_dict(torch.load(weights_path, map_location="cpu"))
             else:
-                net = torchvision.models.resnet18(
-                    weights=torchvision.models.ResNet18_Weights.IMAGENET1K_V1
-                )
+                net = torchvision.models.resnet18(weights=torchvision.models.ResNet18_Weights.IMAGENET1K_V1)
             net.fc = torch.nn.Identity()
         elif name == "dinov2_vits14":
             if weights_path is not None:
@@ -135,8 +130,9 @@ class VisionFeatureWrapper(VecEnv):
 
     def _encode(self, vision_u8: torch.Tensor) -> torch.Tensor:
         """One batched forward: (N, H, W, 3) uint8 -> (N, num_features) float32."""
-        with torch.no_grad(), torch.autocast(
-            device_type=self.device.type, dtype=torch.float16, enabled=self._amp_enabled
+        with (
+            torch.no_grad(),
+            torch.autocast(device_type=self.device.type, dtype=torch.float16, enabled=self._amp_enabled),
         ):
             x = vision_u8.to(self.device).permute(0, 3, 1, 2).float().div_(255.0)
             if self.encoder_name == "dinov2_vits14":

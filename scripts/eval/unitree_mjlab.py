@@ -30,7 +30,7 @@ _add_unitree_repo_to_path()
 import mjlab  # noqa: E402
 import mjlab.tasks  # noqa: E402,F401
 from mjlab.envs import ManagerBasedRlEnvCfg  # noqa: E402
-from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, list_tasks  # noqa: E402
+from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg  # noqa: E402
 from mjlab.tasks.tracking.mdp import MotionCommandCfg  # noqa: E402
 from mjlab.utils.torch import configure_torch_backends  # noqa: E402
 from mjlab.utils.wrappers import VideoRecorder  # noqa: E402
@@ -47,16 +47,13 @@ except Exception as exc:  # noqa: BLE001
     )
 
 import torch  # noqa: E402
+
 import yaml  # noqa: E402
 
 from safe_rl.env import make_env  # noqa: E402
-from safe_rl.env.mjlab_tasks import register_all as _register_safe_rl_mjlab_tasks  # noqa: E402
 from safe_rl.runners import OffPolicyRunner, OnPolicyRunner  # noqa: E402
 from safe_rl.runners.registry import OFF_POLICY_ALGORITHMS  # noqa: E402
 from safe_rl.utils.eval_utils import filter_recordable, make_q_argmax_policy  # noqa: E402
-
-# safe_rl-owned mjlab task variants (e.g. Mjlab-Lift-Cube-Yam-Grasp).
-_register_safe_rl_mjlab_tasks()
 
 
 def convert_mjlab_ppo_cfg(agent_cfg: Any) -> dict[str, Any]:
@@ -141,8 +138,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--env_id", type=str, required=True, help="Registered mjlab task id, e.g. Unitree-G1-Flat.")
     parser.add_argument("--checkpoint", type=str, required=True, help="Path to model checkpoint (.pt).")
     parser.add_argument("--config", type=str, default=None, help="Optional path to saved params/agent.yaml.")
-    parser.add_argument("--num_envs", type=int, default=None, help="Number of vectorized environments. Defaults to the env cfg's value (the play cfg sets a small fixed count).")
-    parser.add_argument("--play", action="store_true", help="Load the task's play env cfg (small terrain + fixed small env count, suited to interactive viewing).")
+    parser.add_argument(
+        "--num_envs",
+        type=int,
+        default=None,
+        help=(
+            "Number of vectorized environments. Defaults to the env cfg's value (the play cfg sets a small fixed"
+            " count)."
+        ),
+    )
+    parser.add_argument(
+        "--play",
+        action="store_true",
+        help="Load the task's play env cfg (small terrain + fixed small env count, suited to interactive viewing).",
+    )
     parser.add_argument("--device", type=str, default="cpu", help="Torch device for evaluation.")
     parser.add_argument("--episodes", type=int, default=5, help="Number of completed episodes to evaluate.")
     parser.add_argument("--motion_file", type=str, default=None, help="Required for tracking tasks.")
@@ -213,7 +222,9 @@ def build_parser() -> argparse.ArgumentParser:
             "misses — gain, bias, lag; this exposes it. Use with --num_envs 1."
         ),
     )
-    parser.add_argument("--export_onnx", action="store_true", help="Export actor to ONNX alongside the checkpoint then exit.")
+    parser.add_argument(
+        "--export_onnx", action="store_true", help="Export actor to ONNX alongside the checkpoint then exit."
+    )
     parser.add_argument(
         "--action_mode",
         type=str,
@@ -223,7 +234,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Action selection at eval. 'deterministic' is tanh(mu) (act_inference), what "
             "deployment normally uses. 'stochastic' draws one squashed sample from pi(.|s) "
             "— the distribution the actor is actually trained on. Comparing the two is the "
-            "exploration/deployment gap; see reports/EVAL_PROTOCOL.md. Ignored when "
+            "exploration/deployment gap. Ignored when "
             "--q_argmax > 0, which defines its own selection rule."
         ),
     )
@@ -242,7 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--json_out",
         type=str,
         default=None,
-        help="Write the evaluation summary as JSON to this path (for experiments/registry.csv).",
+        help="Write the evaluation summary as JSON to this path.",
     )
     parser.add_argument(
         "--q_argmax",
@@ -286,13 +297,13 @@ def main() -> None:
     if args.video and args.video_decim is not None:
         orig_decim = env_cfg.decimation
         if orig_decim % args.video_decim != 0:
-            raise ValueError(
-                f"--video_decim {args.video_decim} must divide the env decimation {orig_decim}."
-            )
+            raise ValueError(f"--video_decim {args.video_decim} must divide the env decimation {orig_decim}.")
         video_hold = orig_decim // args.video_decim
         env_cfg.decimation = args.video_decim
-        print(f"[INFO] smooth video: decimation {orig_decim}->{args.video_decim}, "
-              f"hold each action {video_hold} steps ({1.0 / (env_cfg.sim.mujoco.timestep * args.video_decim):.0f} fps)")
+        print(
+            f"[INFO] smooth video: decimation {orig_decim}->{args.video_decim}, "
+            f"hold each action {video_hold} steps ({1.0 / (env_cfg.sim.mujoco.timestep * args.video_decim):.0f} fps)"
+        )
 
     is_tracking_task = "motion" in env_cfg.commands and isinstance(env_cfg.commands["motion"], MotionCommandCfg)
     if is_tracking_task:
@@ -312,8 +323,10 @@ def main() -> None:
         # default: legible for inspection at ~45% of 1080p's frame buffer.
         _res = {"480p": (640, 480), "720p": (1280, 720), "1080p": (1920, 1080)}[args.video_res]
         env_cfg.viewer.width, env_cfg.viewer.height = _res
-        print(f"[INFO] recording at {_res[0]}x{_res[1]} "
-              f"(~{_res[0]*_res[1]*3*args.video_length/1e9:.2f} GB of frame buffer)")
+        print(
+            f"[INFO] recording at {_res[0]}x{_res[1]} "
+            f"(~{_res[0]*_res[1]*3*args.video_length/1e9:.2f} GB of frame buffer)"
+        )
 
     # Match training: build a ManagerBasedSafeRlEnv (cost manager active) for
     # cfgs that carry a cost cfg, so eval reports cost/constraint metrics.
@@ -374,6 +387,7 @@ def main() -> None:
         # ViserPlayViewer calls env.get_observations() which returns (tensor, extras).
         # Unwrap the tuple so the policy receives a plain tensor.
         _base_policy = policy
+
         def policy(obs):
             if isinstance(obs, tuple):
                 obs = obs[0]
@@ -465,9 +479,7 @@ def main() -> None:
         cmd_script = torch.tensor(table, dtype=torch.float32, device=runner.device)
         cmd_term_obj = traj_mgr._terms[traj_cmd_term]
         if not hasattr(cmd_term_obj, "vel_command_b"):
-            raise ValueError(
-                f"--cmd_script: command term '{traj_cmd_term}' has no vel_command_b buffer to override."
-            )
+            raise ValueError(f"--cmd_script: command term '{traj_cmd_term}' has no vel_command_b buffer to override.")
         print(f"[INFO] scripted commands: {len(segments)} segments, {len(table)} steps")
 
     def apply_cmd_script(idx: int) -> None:
@@ -539,8 +551,12 @@ def main() -> None:
                     traj_rows.append(
                         (
                             float(step_idx),
-                            float(cmd_all[0][0]), float(cmd_all[0][1]), float(cmd_all[0][2]),
-                            float(lin_all[0][0]), float(lin_all[0][1]), float(ang_all[0][2]),
+                            float(cmd_all[0][0]),
+                            float(cmd_all[0][1]),
+                            float(cmd_all[0][2]),
+                            float(lin_all[0][0]),
+                            float(lin_all[0][1]),
+                            float(ang_all[0][2]),
                             *[float(a) for a in act0],
                         )
                     )
@@ -609,13 +625,13 @@ def main() -> None:
         n = len(ep_track_err)
         print(
             f"Mean per-step |v_cmd - v_xy|: {sum(ep_track_err) / n:.4f}   "
-            f"(length-normalized; USE THIS to compare policies)"
+            "(length-normalized; USE THIS to compare policies)"
         )
         print(f"Mean per-step |w_cmd - w_z| : {sum(ep_track_yaw) / n:.4f}")
     # Survival = reached the episode cap. mjlab truncates at max_episode_length, so a
     # shorter episode means a termination condition fired (for Go2: a fall). Reported
     # alongside tracking because a policy that falls sees a DIFFERENT command sequence
-    # than one that survives (see reports/EVAL_PROTOCOL.md §8.1) — tracking error is
+    # than one that survives — tracking error is
     # only comparable between arms with comparable survival.
     max_len = int(getattr(vec_env, "max_episode_length", 0) or 0)
     survived = [ln for ln in ep_lengths if max_len and ln >= max_len]

@@ -105,9 +105,7 @@ def test_vision_feature_wrapper_rejects_flat_env(stub_encoder) -> None:
 def test_vision_feature_wrapper_custom_proprio_keys(stub_encoder) -> None:
     from safe_rl.env import VisionFeatureWrapper
 
-    wrapped = VisionFeatureWrapper(
-        _StubVisionVecEnv(), encoder="resnet18", proprio_keys=["gyro"], use_amp=False
-    )
+    wrapped = VisionFeatureWrapper(_StubVisionVecEnv(), encoder="resnet18", proprio_keys=["gyro"], use_amp=False)
     assert wrapped.num_obs == 512 + 3
     with pytest.raises(ValueError, match="Unknown proprio keys"):
         VisionFeatureWrapper(_StubVisionVecEnv(), encoder="resnet18", proprio_keys=["nope"])
@@ -118,9 +116,7 @@ def test_safety_gymnasium_vision_vec_env_dict_obs() -> None:
     os.environ.setdefault("MUJOCO_GL", "egl")
     from safe_rl.env.safety_gymnasium_vec_env import SafetyGymnasiumVecEnv
 
-    env = SafetyGymnasiumVecEnv(
-        "SafetyCarGoal1Vision-v0", num_envs=2, vision=True, vision_size=64, seed=0
-    )
+    env = SafetyGymnasiumVecEnv("SafetyCarGoal1Vision-v0", num_envs=2, vision=True, vision_size=64, seed=0)
     try:
         obs, extras = env.reset()
         assert obs.ndim == 2 and obs.dtype == torch.float32

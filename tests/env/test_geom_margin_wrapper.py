@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+
 import pytest
 
 pytest.importorskip("safety_gymnasium")
@@ -14,9 +15,7 @@ def wrapped_env():
 
     from safe_rl.env.wrappers.geom_margin_wrapper import GeometricMarginWrapper
 
-    env = GeometricMarginWrapper(
-        safety_gymnasium.make("SafetyPointGoal1-v0"), d_safe=0.4
-    )
+    env = GeometricMarginWrapper(safety_gymnasium.make("SafetyPointGoal1-v0"), d_safe=0.4)
     yield env
     env.close()
 

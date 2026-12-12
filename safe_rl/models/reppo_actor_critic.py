@@ -23,9 +23,8 @@ normalizers, and the squashed action distribution -- lives in
 
 from __future__ import annotations
 
-from typing import Any
-
 import torch
+from typing import Any
 
 from safe_rl.models.critic import DistributionalCritic, ReferenceREPPOCritic, StandardCritic
 from safe_rl.models.stochastic_actor_critic_base import StochasticActorCriticBase
@@ -54,10 +53,7 @@ class REPPOActorCritic(StochasticActorCriticBase):
         **kwargs: Any,
     ) -> None:
         if kwargs:
-            print(
-                "REPPOActorCritic.__init__ got unexpected arguments, which will be ignored: "
-                + str(list(kwargs))
-            )
+            print("REPPOActorCritic.__init__ got unexpected arguments, which will be ignored: " + str(list(kwargs)))
         super().__init__(
             num_actor_obs=num_actor_obs,
             num_critic_obs=num_critic_obs,
@@ -121,15 +117,15 @@ class REPPOActorCritic(StochasticActorCriticBase):
         dropped_twin = 0
         remapped: set[str] = set()
         for key in [k for k in state_dict if k.startswith(prefix)]:
-            tail = key[len(prefix):]
+            tail = key[len(prefix) :]
             source, rest = None, None
             if tail.startswith("critics."):
-                idx, _, rest = tail[len("critics."):].partition(".")
+                idx, _, rest = tail[len("critics.") :].partition(".")
                 source = "keep" if idx == "0" else "twin"
             elif tail.startswith("critic_1."):
-                source, rest = "keep", tail[len("critic_1."):]
+                source, rest = "keep", tail[len("critic_1.") :]
             elif tail.startswith("critic_2."):
-                source, rest = "twin", tail[len("critic_2."):]
+                source, rest = "twin", tail[len("critic_2.") :]
             elif tail.startswith(
                 ("critic_targets.", "critic_target.", "critic_1_target.", "critic_2_target.", "actor_target.")
             ):
@@ -156,9 +152,7 @@ class REPPOActorCritic(StochasticActorCriticBase):
     # Q evaluation
     # ------------------------------------------------------------------
 
-    def evaluate_q(
-        self, obs: torch.Tensor, actions: torch.Tensor, normalized: bool = False
-    ) -> torch.Tensor:
+    def evaluate_q(self, obs: torch.Tensor, actions: torch.Tensor, normalized: bool = False) -> torch.Tensor:
         """Scalar Q(s, a). Actions are passed through as-is (already squashed)."""
         if not normalized:
             obs = self.critic_obs_normalizer(obs)
@@ -167,9 +161,7 @@ class REPPOActorCritic(StochasticActorCriticBase):
             return self.critic.get_value(self.critic.get_dist(logits)).unsqueeze(-1)
         return self.critic(obs, actions)
 
-    def evaluate_q_dist(
-        self, obs: torch.Tensor, actions: torch.Tensor, normalized: bool = False
-    ) -> torch.Tensor:
+    def evaluate_q_dist(self, obs: torch.Tensor, actions: torch.Tensor, normalized: bool = False) -> torch.Tensor:
         """Raw categorical logits, for the HL-Gauss cross-entropy critic loss."""
         if not self.is_distributional_critic:
             raise RuntimeError("evaluate_q_dist requires a distributional critic")

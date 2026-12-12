@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import math
-from copy import deepcopy
-from typing import Any
-
 import torch
 import torch.nn as nn
+from copy import deepcopy
 from torch.distributions import Normal
+from typing import Any
 
+from safe_rl.modules import MLP, SimbaV2, build_obs_encoder
 from safe_rl.modules.action_bounds import (
     fill_missing_action_bound_buffers,
     register_action_bound_buffers,
@@ -15,7 +15,6 @@ from safe_rl.modules.action_bounds import (
     squash_unit,
     sync_scaled_flag,
 )
-from safe_rl.modules import MLP, SimbaV2, build_obs_encoder
 from safe_rl.utils import resolve_nn_activation
 
 
@@ -162,7 +161,9 @@ class DeterministicActor(nn.Module):
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
         sync_scaled_flag(self)
 
-    def as_onnx(self, pre_normalizer: nn.Module | None = None, actor_normalizer: nn.Module | None = None, verbose: bool = False) -> nn.Module:
+    def as_onnx(
+        self, pre_normalizer: nn.Module | None = None, actor_normalizer: nn.Module | None = None, verbose: bool = False
+    ) -> nn.Module:
         """Return an ONNX-exportable wrapper: pre_normalizer → actor_normalizer → network."""
         return _OnnxDeterministicActor(self, pre_normalizer, actor_normalizer, verbose)
 
@@ -358,7 +359,7 @@ class StochasticActor(nn.Module):
         # Per-joint bounded action scaling: a = b + c * tanh(x), with the matching
         # -sum(log c_j) Jacobian term in the log-prob. When bounds are unset, b=0/c=1
         # reduces exactly to plain tanh squashing in [-1, 1]. Shared helper so every
-        # bounded actor (SAC, FastTD3, REPPO, DIME) resolves the same spellings.
+        # bounded actor (SAC, FastTD3, REPPO) resolves the same spellings.
         b, c, _ = resolve_action_bounds(
             num_actions, action_low=action_low, action_high=action_high, action_bounds=action_bounds
         )
@@ -410,9 +411,7 @@ class StochasticActor(nn.Module):
         # Log probability with tanh squashing correction and the per-joint scale
         # Jacobian: -sum log(1 - tanh^2(x)) - sum log(c_j).
         log_prob = dist.log_prob(x).sum(dim=-1, keepdim=True)
-        log_prob -= (2 * (math.log(2.0) - x - nn.functional.softplus(-2 * x))).sum(
-            dim=-1, keepdim=True
-        )
+        log_prob -= (2 * (math.log(2.0) - x - nn.functional.softplus(-2 * x))).sum(dim=-1, keepdim=True)
         log_prob += self.neg_log_action_scale  # scalar; 0 when actions are unscaled
 
         return actions, log_prob
@@ -444,7 +443,9 @@ class StochasticActor(nn.Module):
         log_prob += self.neg_log_action_scale
         return log_prob
 
-    def as_onnx(self, pre_normalizer: nn.Module | None = None, actor_normalizer: nn.Module | None = None, verbose: bool = False) -> nn.Module:
+    def as_onnx(
+        self, pre_normalizer: nn.Module | None = None, actor_normalizer: nn.Module | None = None, verbose: bool = False
+    ) -> nn.Module:
         """Return an ONNX-exportable wrapper: pre_normalizer → actor_normalizer → backbone → tanh(mean)."""
         return _OnnxStochasticActor(self, pre_normalizer, actor_normalizer, verbose)
 
@@ -452,7 +453,13 @@ class StochasticActor(nn.Module):
 class _OnnxDeterministicActor(nn.Module):
     """ONNX-exportable deterministic actor (mirrors rsl_rl _OnnxMLPModel)."""
 
-    def __init__(self, actor: DeterministicActor, pre_normalizer: nn.Module | None, actor_normalizer: nn.Module | None, verbose: bool) -> None:
+    def __init__(
+        self,
+        actor: DeterministicActor,
+        pre_normalizer: nn.Module | None,
+        actor_normalizer: nn.Module | None,
+        verbose: bool,
+    ) -> None:
         super().__init__()
         self.pre_normalizer = deepcopy(pre_normalizer) if pre_normalizer is not None else nn.Identity()
         self.actor_normalizer = deepcopy(actor_normalizer) if actor_normalizer is not None else nn.Identity()
@@ -484,7 +491,13 @@ class _OnnxDeterministicActor(nn.Module):
 class _OnnxStochasticActor(nn.Module):
     """ONNX-exportable stochastic actor — exports deterministic (tanh mean) path."""
 
-    def __init__(self, actor: StochasticActor, pre_normalizer: nn.Module | None, actor_normalizer: nn.Module | None, verbose: bool) -> None:
+    def __init__(
+        self,
+        actor: StochasticActor,
+        pre_normalizer: nn.Module | None,
+        actor_normalizer: nn.Module | None,
+        verbose: bool,
+    ) -> None:
         super().__init__()
         self.pre_normalizer = deepcopy(pre_normalizer) if pre_normalizer is not None else nn.Identity()
         self.actor_normalizer = deepcopy(actor_normalizer) if actor_normalizer is not None else nn.Identity()

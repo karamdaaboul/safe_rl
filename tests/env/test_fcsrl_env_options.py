@@ -2,7 +2,6 @@
 
 Checks that the fork's wrappers reach the sub-envs, that their info keys are surfaced on
 the VecEnv contract, and that the runner turns them into the right bootstrap flags.
-See codex/fcsrl-harness-tricks.md.
 """
 
 from __future__ import annotations
@@ -153,9 +152,11 @@ def test_episode_totals_survive_action_repeat(vec_env_factory) -> None:
 
 def test_cost_limit_curriculum_publishes_the_budget(vec_env_factory) -> None:
     """The wrapper is expose-only: it reports the limit, it does not alter the env."""
-    env = vec_env_factory(cost_limit_curriculum=dict(
-        initial_cost_limit=100.0, min_cost_limit=20.0, decrement=15.0,
-        success_threshold=1.5, window=20))
+    env = vec_env_factory(
+        cost_limit_curriculum=dict(
+            initial_cost_limit=100.0, min_cost_limit=20.0, decrement=15.0, success_threshold=1.5, window=20
+        )
+    )
     env.reset()
     _, _, _, extras = env.step(torch.zeros(2, env.num_actions))
     assert extras["cost_limit"] == pytest.approx(100.0)
@@ -215,6 +216,7 @@ def test_episode_totals_reset_between_episodes(vec_env_factory) -> None:
 def test_curriculum_publishes_a_single_cost_limit_metric(vec_env_factory) -> None:
     """min/max across sub-envs were noise: they sit in lockstep except near a boundary."""
     import numpy as np
+
     from safe_rl.env.safety_gymnasium_vec_env import SafetyGymnasiumVecEnv
 
     env = SafetyGymnasiumVecEnv.__new__(SafetyGymnasiumVecEnv)
@@ -231,6 +233,7 @@ def test_vec_env_takes_the_tightest_sub_env_budget(monkeypatch) -> None:
     times. The constraint is global, so the vec env must report the MINIMUM -- a mean
     would enforce a budget no single env has actually earned."""
     import numpy as np
+
     from safe_rl.env.safety_gymnasium_vec_env import SafetyGymnasiumVecEnv
 
     env = SafetyGymnasiumVecEnv.__new__(SafetyGymnasiumVecEnv)

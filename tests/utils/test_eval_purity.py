@@ -11,8 +11,8 @@ import pytest
 torch = pytest.importorskip("torch")
 np = pytest.importorskip("numpy")
 
-from safe_rl.utils.tail_eval import episode_cost_stats, write_episode_csv  # noqa: E402
 from safe_rl.utils.seeding import rng_fingerprint, seed_everything  # noqa: E402
+from safe_rl.utils.tail_eval import episode_cost_stats, write_episode_csv  # noqa: E402
 
 NUM_OBS, NUM_ACT = 6, 2
 
@@ -21,7 +21,10 @@ def _policy():
     from safe_rl.models import SafeSACActorCritic
 
     return SafeSACActorCritic(
-        num_actor_obs=NUM_OBS, num_critic_obs=NUM_OBS, num_actions=NUM_ACT, num_costs=1,
+        num_actor_obs=NUM_OBS,
+        num_critic_obs=NUM_OBS,
+        num_actions=NUM_ACT,
+        num_costs=1,
         actor_kwargs={"hidden_dims": [16, 16]},
         critic_kwargs={"hidden_dims": [16, 16]},
         cost_critic_kwargs={"hidden_dims": [16, 16]},
@@ -42,7 +45,7 @@ def test_deterministic_policy_evaluation_leaves_params_and_rng_untouched() -> No
     seed_everything(11)
     policy = _policy()
     params_before = torch.cat([p.detach().flatten().clone() for p in policy.parameters()])
-    obs = torch.randn(32, NUM_OBS)          # consumes RNG deliberately, before the fingerprint
+    obs = torch.randn(32, NUM_OBS)  # consumes RNG deliberately, before the fingerprint
     fp_before = rng_fingerprint()
 
     with torch.no_grad():

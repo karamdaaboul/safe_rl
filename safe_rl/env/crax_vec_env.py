@@ -36,9 +36,8 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
-
 import torch
+from typing import Any
 
 from .vec_env import VecEnv
 
@@ -55,7 +54,7 @@ def parse_crax_env_id(env_id: str) -> tuple[str, int | None]:
     """Split ``Crax-<name>[-L<level>]`` into the CRAX env name and difficulty level."""
     if not env_id.startswith(ENV_ID_PREFIX):
         raise ValueError(f"CRAX env ids start with {ENV_ID_PREFIX!r}, got {env_id!r}")
-    match = _ENV_ID_RE.match(env_id[len(ENV_ID_PREFIX):])
+    match = _ENV_ID_RE.match(env_id[len(ENV_ID_PREFIX) :])
     if match is None:
         raise ValueError(f"Malformed CRAX env id {env_id!r}; expected 'Crax-<env_name>[-L<1|2|3>]'")
     level = match.group("level")

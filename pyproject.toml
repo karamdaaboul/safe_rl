@@ -5,58 +5,59 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "safe-rl-lib"
 version = "2.0.0"
-keywords = ["reinforcement-learning", "safe-rl", "constrained-rl", "rl-pytorch", "isaac", "leggedrobotics"]
-maintainers = [
-  { name="Clemens Schwarke", email="cschwarke@ethz.ch" },
-  { name="Mayank Mittal", email="mittalma@ethz.ch" },
-]
-authors = [
-  { name="Clemens Schwarke", email="cschwarke@ethz.ch" },
-  { name="Mayank Mittal", email="mittalma@ethz.ch" },
-  { name="Nikita Rudin", email="rudinn@ethz.ch" },
-  { name="David Hoeller", email="holler.david78@gmail.com" },
-]
 description = "Safe (constrained) reinforcement learning algorithms in PyTorch, structured after rsl_rl"
-readme = { file = "README.md", content-type = "text/markdown"}
+readme = { file = "README.md", content-type = "text/markdown" }
 license = { text = "BSD-3-Clause" }
-
-requires-python = ">=3.8"
+requires-python = ">=3.10"
+authors = [
+  { name = "Karam Daaboul" },
+  { name = "Clemens Schwarke" },
+  { name = "Mayank Mittal" },
+  { name = "Nikita Rudin" },
+  { name = "David Hoeller" },
+]
+maintainers = [
+  { name = "Karam Daaboul" },
+]
+keywords = ["reinforcement-learning", "safe-rl", "constrained-rl", "pytorch", "robotics", "rsl_rl"]
 classifiers = [
-    "Programming Language :: Python :: 3",
-    "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "License :: OSI Approved :: BSD License",
+  "Operating System :: OS Independent",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "torch>=1.10.0",
-    "torchvision>=0.5.0",
-    "numpy>=1.16.4",
-    "GitPython",
-    "onnx",
+  "torch>=2.0",
+  "numpy>=1.21",
+  "PyYAML>=5.4",
+  "GitPython>=3.1",
+  "onnx",
 ]
 
 [project.optional-dependencies]
-dev = [
-    "pytest",
-    "PyYAML",
-]
-logging = [
-    "tensorboard",
-    "wandb",
-]
-tensorboard = [
-    "tensorboard",
-]
+logging = ["tensorboard", "wandb"]
+# Safety-Gymnasium fork with gymnasium>=1.1 support (the PyPI release 1.0.0 pins gymnasium 0.28).
 safety-gymnasium = [
-    "safety-gymnasium",
+  "safety-gymnasium @ git+https://github.com/karamdaaboul/safety-gymnasium.git@b933455fdfb0a881cdb6662d60f616bdee917fd9",
+  "gymnasium>=1.1.1,<1.4",  # the fork's async vector env predates the gymnasium 1.4 worker API
 ]
-crax = [
-    "crax-bench",
-    "jax[cuda12]",
-    "gymnasium",
+crax = ["crax-bench", "jax[cuda12]", "gymnasium>=1.1.1,<1.4"]
+vision = ["torchvision"]
+extras = ["scipy", "scikit-learn"]
+dev = ["pytest", "pre-commit"]
+all = [
+  "safe-rl-lib[logging,safety-gymnasium,vision,extras,dev]",
 ]
-wandb = [
-    "tensorboard",
-    "wandb",
-]
+
+[project.urls]
+Homepage = "https://github.com/karamdaaboul/safe_rl"
+Repository = "https://github.com/karamdaaboul/safe_rl"
+Issues = "https://github.com/karamdaaboul/safe_rl/issues"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["safe_rl*"]

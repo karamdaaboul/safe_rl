@@ -113,7 +113,9 @@ class FOCOPS:
 
         self.symmetry = None
 
-    def init_storage(self, training_type, num_envs, num_transitions_per_env, actor_obs_shape, critic_obs_shape, action_shape):
+    def init_storage(
+        self, training_type, num_envs, num_transitions_per_env, actor_obs_shape, critic_obs_shape, action_shape
+    ):
         cost_shape = (self.num_costs,) if self.num_costs > 1 else None
         self.storage = RolloutStorageCMDP(
             num_envs,
@@ -163,9 +165,7 @@ class FOCOPS:
 
         if "time_outs" in infos:
             timeout_mask = infos["time_outs"].unsqueeze(1).to(self.device)
-            self.transition.rewards += self.gamma * torch.squeeze(
-                self.transition.values * timeout_mask, 1
-            )
+            self.transition.rewards += self.gamma * torch.squeeze(self.transition.values * timeout_mask, 1)
             timeout_mask_expanded = timeout_mask.expand(-1, self.num_costs)
             cost_bootstrap = self.gamma * self.transition.cost_values * timeout_mask_expanded
             self.transition.costs += cost_bootstrap
@@ -192,9 +192,9 @@ class FOCOPS:
         return torch.sum(
             # exact log-ratio: an epsilon inside the log gives the loss a nonzero gradient at
             # new == old, which Adam turns into a steady drift of the action std
-            torch.log(new_sigma) - torch.log(old_sigma)
-            + (torch.square(old_sigma) + torch.square(old_mu - new_mu))
-            / (2.0 * torch.square(new_sigma))
+            torch.log(new_sigma)
+            - torch.log(old_sigma)
+            + (torch.square(old_sigma) + torch.square(old_mu - new_mu)) / (2.0 * torch.square(new_sigma))
             - 0.5,
             dim=-1,
         )
@@ -207,9 +207,7 @@ class FOCOPS:
                     0.0,
                     min(self.nu_max, self.nu[cost_idx] + self.nu_lr * cost_violation),
                 )
-            self.cost_history[cost_idx].append(
-                current_costs[cost_idx] if current_costs is not None else 0.0
-            )
+            self.cost_history[cost_idx].append(current_costs[cost_idx] if current_costs is not None else 0.0)
 
     def update(self, current_costs=None, iteration=None):
         # Update Lagrange multipliers from the last rollout's episode-level costs.
@@ -303,9 +301,7 @@ class FOCOPS:
 
             # FOCOPS first-order policy loss with KL-indicator gate.
             gate = (kl_per_sample.detach() <= self.focops_eta).float()
-            policy_loss_per_sample = (
-                kl_per_sample - (1.0 / self.focops_lam) * ratio * adv_combined
-            ) * gate
+            policy_loss_per_sample = (kl_per_sample - (1.0 / self.focops_lam) * ratio * adv_combined) * gate
             policy_loss = policy_loss_per_sample.mean() - self.entropy_coef * entropy_batch.mean()
 
             # Reward value loss (clipped, matching CUP).
@@ -333,11 +329,7 @@ class FOCOPS:
                 else:
                     cost_value_loss = cost_value_loss + (cv - cv_returns).pow(2).mean()
 
-            total_loss = (
-                policy_loss
-                + self.value_loss_coef * value_loss
-                + self.cost_loss_coef * cost_value_loss
-            )
+            total_loss = policy_loss + self.value_loss_coef * value_loss + self.cost_loss_coef * cost_value_loss
 
             if self.l2_reg > 0.0:
                 l2_term = torch.tensor(0.0, device=self.device)
@@ -428,5 +420,8 @@ class FOCOPS:
         current_outputs = last_layer.out_features
         if current_outputs != self.num_costs:
             print(f"WARNING: Cost critic outputs {current_outputs} values but FOCOPS expects {self.num_costs}.")
-            print("This mismatch will cause runtime errors. Please configure ActorCriticCost with the num_costs parameter.")
+            print(
+                "This mismatch will cause runtime errors. Please configure ActorCriticCost with the num_costs"
+                " parameter."
+            )
             print(f"Example: ActorCriticCost(..., num_costs={self.num_costs})")

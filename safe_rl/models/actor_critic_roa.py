@@ -17,10 +17,9 @@ The actor observation is the concatenation ``[obs | priv | history]`` built by
 
 from __future__ import annotations
 
-from typing import Any
-
 import torch
 import torch.nn as nn
+from typing import Any
 
 from safe_rl.models.actor_critic import ActorCritic
 from safe_rl.modules.normalization import EmpiricalNormalization

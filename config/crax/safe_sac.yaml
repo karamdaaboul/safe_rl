@@ -1,4 +1,4 @@
-# SAC with PID-Lagrangian cost critics. Derived from config/experiments/bench4/safe_sac.yaml; runner rescaled for CRAX (codex/crax-benchmark.md).
+# SAC with PID-Lagrangian cost critics, tuned for the CRAX benchmark (512 envs).
 #   python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
 #       --num_envs 512 --device cuda:0 --config config/crax/safe_sac.yaml --cost_limits 25
 # 20000 iterations x 512 envs = 10.2M env steps; 4 updates of batch 4096 per iteration (replay ratio 32).

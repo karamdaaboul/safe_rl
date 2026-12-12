@@ -4,9 +4,8 @@ import math
 import os
 import statistics
 import time
-from copy import deepcopy
-
 import torch
+from copy import deepcopy
 
 from safe_rl.env import VecEnv
 from safe_rl.modules import EmpiricalNormalization, RewardNormalization
@@ -318,9 +317,11 @@ class OffPolicyRunner:
                         critic_obs=critic_obs,
                         next_critic_obs=store_next_critic_obs,
                         behavior_log_prob=behavior_log_prob,
-                        policy_version=None
-                        if behavior_log_prob is None
-                        else torch.full((obs.shape[0], 1), float(it), device=self.device),
+                        policy_version=(
+                            None
+                            if behavior_log_prob is None
+                            else torch.full((obs.shape[0], 1), float(it), device=self.device)
+                        ),
                     )
 
                     # Update current observation
@@ -1052,8 +1053,7 @@ class OffPolicyRunner:
             final_critic_obs = final_critic_obs.to(self.device)
             if final_critic_obs.shape != next_critic_obs.shape:
                 raise ValueError(
-                    f"Final critic observation shape {final_critic_obs.shape} "
-                    f"does not match {next_critic_obs.shape}."
+                    f"Final critic observation shape {final_critic_obs.shape} does not match {next_critic_obs.shape}."
                 )
             store_next_critic_obs = torch.where(mask, final_critic_obs, next_critic_obs)
         else:

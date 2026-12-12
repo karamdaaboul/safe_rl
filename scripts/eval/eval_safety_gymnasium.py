@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import torch
 from pathlib import Path
 from typing import Any, Dict
 
-import torch
 import yaml
 
-from safe_rl.utils.tail_eval import episode_cost_stats, format_summary, write_episode_csv
 from safe_rl.env import make_env
 from safe_rl.runners import OffPolicyRunner, OnPolicyRunner
 from safe_rl.runners.registry import OFF_POLICY_ALGORITHMS
+from safe_rl.utils.tail_eval import episode_cost_stats, format_summary, write_episode_csv
 
 
 def obs_shaping_env_kwargs(env_cfg: Dict[str, Any], config_path: str) -> Dict[str, Any]:
@@ -115,43 +115,87 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate Safe-RL agents on Safety-Gymnasium environments.")
     parser.add_argument("--env_id", type=str, required=True, help="Safety-Gymnasium env id (e.g. SafetyCarGoal1-v0).")
     parser.add_argument("--num_envs", type=int, default=8, help="Number of vectorized environments.")
-    parser.add_argument("--config", type=str, default="config/safety_gymnasium/ppo.yaml", help="Path to training config.")
+    parser.add_argument(
+        "--config", type=str, default="config/safety_gymnasium/ppo.yaml", help="Path to training config."
+    )
     parser.add_argument("--device", type=str, default="cpu", help="Torch device for evaluation.")
     parser.add_argument("--checkpoint", type=str, required=True, help="Path to model checkpoint (.pt).")
     parser.add_argument("--episodes", type=int, default=10, help="Number of episodes to evaluate.")
     parser.add_argument(
-        "--policy", type=str, default="deterministic", choices=["deterministic", "stochastic"],
-        help="WHICH POLICY IS ROLLED OUT, and it changes what the numbers mean. `deterministic` "
-             "(default) is the deployment policy and the basis of every arm comparison here. "
-             "`stochastic` samples from the actor, i.e. the behaviour distribution that fills the "
-             "buffer and that the training curves (wandb Episode/cost) average over -- use it to "
-             "reproduce a training number, never to compare two checkpoints.",
+        "--policy",
+        type=str,
+        default="deterministic",
+        choices=["deterministic", "stochastic"],
+        help=(
+            "WHICH POLICY IS ROLLED OUT, and it changes what the numbers mean. `deterministic` "
+            "(default) is the deployment policy and the basis of every arm comparison here. "
+            "`stochastic` samples from the actor, i.e. the behaviour distribution that fills the "
+            "buffer and that the training curves (wandb Episode/cost) average over -- use it to "
+            "reproduce a training number, never to compare two checkpoints."
+        ),
     )
     parser.add_argument("--cost_limits", type=str, default=None, help="Comma-separated cost limits.")
     parser.add_argument("--render_mode", type=str, default=None, help="Render mode (e.g. human, rgb_array).")
     parser.add_argument("--seed", type=int, default=None, help="Environment seed (= the hidden-goal task to render).")
-    parser.add_argument("--action_repeat", type=int, default=1, help="Apply each action for N simulator steps; MUST match the value used in training, since it is part of the policy's control rate. There is deliberately no --goal_pseudo_terminal here: that is a training-only value-bootstrap treatment and enabling it at evaluation would change what the reported return means.")
-    parser.add_argument("--empirical_normalization", dest="empirical_normalization", action="store_true", default=None, help="Force observation normalization on, overriding the config. MUST match training: a policy trained with normalization sees a completely different input scale without it, and the checkpoint's statistics are silently discarded.")
-    parser.add_argument("--no_empirical_normalization", dest="empirical_normalization", action="store_false", help="Force observation normalization off, overriding the config.")
     parser.add_argument(
-        "--risk_level", type=float, default=None,
-        help="Risk-conditioned policy: pin the risk level in [0, 1] instead of sampling it "
-             "(0 = risk-seeking, 1 = risk-averse). Values between trained modes are allowed. "
-             "Required to evaluate a policy trained with `env: risk_modes`.",
+        "--action_repeat",
+        type=int,
+        default=1,
+        help=(
+            "Apply each action for N simulator steps; MUST match the value used in training, since it is part of the"
+            " policy's control rate. There is deliberately no --goal_pseudo_terminal here: that is a training-only"
+            " value-bootstrap treatment and enabling it at evaluation would change what the reported return means."
+        ),
     )
-    parser.add_argument("--cbf", action="store_true",
-                        help="Apply the CBF runtime action filter during evaluation (needs Safety-Gymnasium; "
-                             "uses privileged hazard positions via SGCBFStateWrapper).")
+    parser.add_argument(
+        "--empirical_normalization",
+        dest="empirical_normalization",
+        action="store_true",
+        default=None,
+        help=(
+            "Force observation normalization on, overriding the config. MUST match training: a policy trained with"
+            " normalization sees a completely different input scale without it, and the checkpoint's statistics are"
+            " silently discarded."
+        ),
+    )
+    parser.add_argument(
+        "--no_empirical_normalization",
+        dest="empirical_normalization",
+        action="store_false",
+        help="Force observation normalization off, overriding the config.",
+    )
+    parser.add_argument(
+        "--risk_level",
+        type=float,
+        default=None,
+        help=(
+            "Risk-conditioned policy: pin the risk level in [0, 1] instead of sampling it "
+            "(0 = risk-seeking, 1 = risk-averse). Values between trained modes are allowed. "
+            "Required to evaluate a policy trained with `env: risk_modes`."
+        ),
+    )
+    parser.add_argument(
+        "--cbf",
+        action="store_true",
+        help=(
+            "Apply the CBF runtime action filter during evaluation (needs Safety-Gymnasium; "
+            "uses privileged hazard positions via SGCBFStateWrapper)."
+        ),
+    )
     parser.add_argument("--cbf_alpha", type=float, default=0.5, help="CBF class-K rate; higher = less conservative.")
     parser.add_argument("--cbf_d_min", type=float, default=0.35, help="CBF minimum clearance from hazard centre.")
     parser.add_argument("--cbf_v_scale", type=float, default=1.0, help="CBF action-to-position scaling.")
     parser.add_argument("--cbf_max_iter", type=int, default=5, help="CBF projection iterations per step.")
-    parser.add_argument("--cbf_legacy", action="store_true",
-                        help="Use the old velocity-command barrier (action[0] treated as a velocity). "
-                             "Measured to be model-mismatched on the force-actuated Point robot; kept for reproduction.")
+    parser.add_argument(
+        "--cbf_legacy",
+        action="store_true",
+        help=(
+            "Use the old velocity-command barrier (action[0] treated as a velocity). "
+            "Measured to be model-mismatched on the force-actuated Point robot; kept for reproduction."
+        ),
+    )
     parser.add_argument("--cbf_a_scale", type=float, default=0.00629, help="CBF action->delta-velocity gain.")
-    parser.add_argument("--eval_csv", type=str, default=None,
-                        help="Write per-episode cost/reward/length to this CSV.")
+    parser.add_argument("--eval_csv", type=str, default=None, help="Write per-episode cost/reward/length to this CSV.")
     parser.add_argument("--video", action="store_true", help="Record the evaluation rollout(s) to mp4.")
     parser.add_argument("--video_dir", type=str, default=None, help="Directory to store evaluation videos.")
     parser.add_argument("--video_width", type=int, default=640, help="Rendered frame width (px).")
@@ -204,8 +248,7 @@ def main() -> None:
             )
         env_kwargs["risk_modes"] = _risk_modes
         env_kwargs["risk_fixed_level"] = args.risk_level
-        print(f"[INFO] Risk-conditioned evaluation at level {args.risk_level:.2f} "
-              f"(0 = seeking, 1 = averse)")
+        print(f"[INFO] Risk-conditioned evaluation at level {args.risk_level:.2f} (0 = seeking, 1 = averse)")
     elif args.risk_level is not None:
         raise SystemExit(f"--risk_level given but {args.config} has no `env: risk_modes`.")
 
@@ -225,14 +268,17 @@ def main() -> None:
     # sub-env separately and the episodes are genuinely independent.
     if args.num_envs > 1 and args.seed is not None:
         print(
-            "\n" + "!" * 78 +
-            f"\n[WARNING] --num_envs {args.num_envs} together with --seed {args.seed}: the vec env"
+            "\n"
+            + "!" * 78
+            + f"\n[WARNING] --num_envs {args.num_envs} together with --seed {args.seed}: the vec env"
             f"\n          gives every sub-env the SAME seed, so the {args.num_envs} sub-envs run"
             "\n          identical layouts and the episodes are NOT independent."
             f"\n          Effective sample size is about episodes/{args.num_envs}, and the reported"
             "\n          SEM / percentiles / CVaR will be optimistic."
             "\n          Use --num_envs 1 for statistics; keep the seed only for rendering a"
-            "\n          specific task.\n" + "!" * 78 + "\n"
+            "\n          specific task.\n"
+            + "!" * 78
+            + "\n"
         )
 
     # Runtime CBF shielding at evaluation. The training path enables this via the YAML `cbf:`
@@ -251,13 +297,19 @@ def main() -> None:
         from safe_rl.extensions import SafetyGymnasiumCBFFilter
 
         cbf_filter = SafetyGymnasiumCBFFilter(
-            alpha=args.cbf_alpha, d_min=args.cbf_d_min, v_scale=args.cbf_v_scale,
-            max_iter=args.cbf_max_iter, device=args.device,
-            velocity_aware=not args.cbf_legacy, a_scale=args.cbf_a_scale,
+            alpha=args.cbf_alpha,
+            d_min=args.cbf_d_min,
+            v_scale=args.cbf_v_scale,
+            max_iter=args.cbf_max_iter,
+            device=args.device,
+            velocity_aware=not args.cbf_legacy,
+            a_scale=args.cbf_a_scale,
         )
-        print(f"[INFO] CBF filter ON ({'legacy velocity-command' if args.cbf_legacy else 'velocity-aware'}): "
-              f"alpha={args.cbf_alpha} d_min={args.cbf_d_min} a_scale={args.cbf_a_scale} "
-              f"max_iter={args.cbf_max_iter}")
+        print(
+            f"[INFO] CBF filter ON ({'legacy velocity-command' if args.cbf_legacy else 'velocity-aware'}): "
+            f"alpha={args.cbf_alpha} d_min={args.cbf_d_min} a_scale={args.cbf_a_scale} "
+            f"max_iter={args.cbf_max_iter}"
+        )
 
     alg_name = train_cfg.get("algorithm", {}).get("class_name", "")
     # Evaluation only needs the policy, but the off-policy runner allocates the full replay
@@ -282,14 +334,17 @@ def main() -> None:
         # wandb) average over. Reported training cost and deterministic eval cost are different
         # quantities, and comparing one against the other has already produced one wrong
         # conclusion in this repo -- this flag exists so the comparison can be made properly.
-        print("[INFO] Rolling the STOCHASTIC policy: comparable with the training curves, NOT with "
-              "the deterministic deployment numbers.")
+        print(
+            "[INFO] Rolling the STOCHASTIC policy: comparable with the training curves, NOT with "
+            "the deterministic deployment numbers."
+        )
         runner.eval_mode()
         inner = runner.alg.policy
         norm = runner.obs_normalizer if runner.empirical_normalization else torch.nn.Identity()
 
         def policy(x):
             return inner.act(norm(x), deterministic=False)
+
     else:
         policy = runner.get_inference_policy(device=args.device)
 
@@ -366,9 +421,7 @@ def main() -> None:
         stats = episode_cost_stats(costs_done, cost_limit=limit, rewards=rewards_done)
         print(format_summary(stats))
         if args.eval_csv:
-            out = write_episode_csv(
-                args.eval_csv, costs_done, rewards_done, ep_lengths[: args.episodes]
-            )
+            out = write_episode_csv(args.eval_csv, costs_done, rewards_done, ep_lengths[: args.episodes])
             print(f"[INFO] Per-episode evaluation CSV -> {out}")
 
     env.close()

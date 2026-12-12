@@ -178,7 +178,7 @@ def test_clf_wrapper_step_produces_finite_shaped_rewards() -> None:
         assert "clf/reward_decay" in extras["log"]
 
     # CLF tracking reward is bounded by w_v (exp(-V/sigma) in [0, 1]).
-    assert (extras["log"]["clf/reward_tracking"] <= 10.0 + 1e-5)
+    assert extras["log"]["clf/reward_tracking"] <= 10.0 + 1e-5
 
 
 def test_clf_wrapper_masks_decay_on_done() -> None:

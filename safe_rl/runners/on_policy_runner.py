@@ -98,9 +98,7 @@ class OnPolicyRunner:
                 "Set 'policy.class_name: ActorCriticCost' in the config."
             )
 
-        policy = policy_class(
-            num_obs, num_privileged_obs, self.env.num_actions, **self.policy_cfg
-        ).to(self.device)
+        policy = policy_class(num_obs, num_privileged_obs, self.env.num_actions, **self.policy_cfg).to(self.device)
 
         # resolve dimension of rnd gated state
         if "rnd_cfg" in self.alg_cfg and self.alg_cfg["rnd_cfg"] is not None:
@@ -124,9 +122,7 @@ class OnPolicyRunner:
         alg_class = resolve_class("safe_rl.algorithms", self.alg_cfg.pop("class_name"), "algorithm")
         # Avoid passing multi_gpu_cfg twice (config may include it as null).
         self.alg_cfg.pop("multi_gpu_cfg", None)
-        self.alg = alg_class(
-            policy, device=self.device, **self.alg_cfg, multi_gpu_cfg=self.multi_gpu_cfg
-        )
+        self.alg = alg_class(policy, device=self.device, **self.alg_cfg, multi_gpu_cfg=self.multi_gpu_cfg)
 
         # ROA: every N-th iteration the history encoder drives the rollout and is supervised
         self._roa_interval = int(getattr(self.alg, "roa_adaptation_interval", 0))
@@ -151,11 +147,7 @@ class OnPolicyRunner:
         self.cost_signal = self.cfg.get("cost_signal", "episodes")
         if self.cost_signal not in ("episodes", "rollout_rate"):
             raise ValueError(f"cost_signal must be 'episodes' or 'rollout_rate', got {self.cost_signal!r}")
-        # Mirror episode stats + periodic eval under the TruDi reference's metric
-        # names (train/return, train/episode_len, eval/success_ode_100, ...) so our
-        # runs and theirs overlay. Their headline number is eval/success_ode_100 —
-        # a periodic DETERMINISTIC (ODE) evaluation, which we otherwise never run.
-        self._trudi_schema = bool(self.cfg.get("algorithm", {}).get("trudi_wandb_schema", False))
+        # Optional periodic deterministic/stochastic evaluation (off unless eval_interval > 0).
         self._eval_interval = int(self.cfg.get("eval_interval", 0))
         self._eval_episodes = int(self.cfg.get("eval_episodes", 100))
         # Which eval passes to run. Default keeps both (historical behaviour). Set to
@@ -182,7 +174,7 @@ class OnPolicyRunner:
         else:
             self.obs_normalizer = torch.nn.Identity().to(self.device)  # no normalization
             self.privileged_obs_normalizer = torch.nn.Identity().to(self.device)  # no normalization
-        
+
         # init storage and model
         self.alg.init_storage(
             self.training_type,
@@ -198,6 +190,7 @@ class OnPolicyRunner:
         self.cbf_filter = None
         if cbf_cfg and cbf_cfg.get("enabled", False):
             from safe_rl.extensions import SafetyGymnasiumCBFFilter
+
             self.cbf_filter = SafetyGymnasiumCBFFilter(
                 alpha=cbf_cfg.get("alpha", 0.5),
                 d_min=cbf_cfg.get("d_min", 0.35),
@@ -288,7 +281,7 @@ class OnPolicyRunner:
         is_saferl = self.training_type == "saferl"
         if is_saferl:
             # Initialize separate cost buffers for each constraint
-            num_costs = len(self.env.cost_limits) if hasattr(self.env, 'cost_limits') else 1
+            num_costs = len(self.env.cost_limits) if hasattr(self.env, "cost_limits") else 1
             if num_costs > 1:
                 # Create separate buffers for each constraint
                 costbuffers = [deque(maxlen=100) for _ in range(num_costs)]
@@ -331,7 +324,7 @@ class OnPolicyRunner:
                     obs, rewards, dones, infos = self.env.step(actions.to(self.env.device))
                     # Move to device
                     obs, rewards, dones = (obs.to(self.device), rewards.to(self.device), dones.to(self.device))
-                    
+
                     # Extract costs for SafeRL (if available)
                     if is_saferl:
                         # Support both "cost" (singular) and "costs" (plural) keys
@@ -365,9 +358,7 @@ class OnPolicyRunner:
                     if is_saferl:
                         self.alg.process_env_step(rewards, costs, dones, infos)
                     elif isinstance(self.alg, REPPO):
-                        self.alg.process_env_step(
-                            rewards, dones, infos, next_obs=obs, next_critic_obs=privileged_obs
-                        )
+                        self.alg.process_env_step(rewards, dones, infos, next_obs=obs, next_critic_obs=privileged_obs)
                     else:
                         self.alg.process_env_step(rewards, dones, infos)
 
@@ -415,13 +406,13 @@ class OnPolicyRunner:
                                 cost_tensor = cur_cost_sum[new_ids].cpu().numpy()
                                 if cost_tensor.ndim == 1:
                                     cost_tensor = cost_tensor[:, None]
-                                
+
                                 # Log each constraint separately
                                 for cost_idx in range(num_costs):
                                     if cost_idx < cost_tensor.shape[1]:  # Ensure we don't exceed dimensions
                                         constraint_costs = cost_tensor[:, cost_idx]
                                         costbuffers[cost_idx].extend(constraint_costs.tolist())
-                                        #print(f"DEBUG: Constraint {cost_idx} episode costs: {constraint_costs.tolist()}")
+                                        # print(f"DEBUG: Constraint {cost_idx} episode costs: {constraint_costs.tolist()}")
                             cur_cost_sum[new_ids] = 0
                         # -- intrinsic and extrinsic rewards
                         if self.alg.rnd:
@@ -460,7 +451,7 @@ class OnPolicyRunner:
             learn_time = stop - start
             self.current_learning_iteration = it
             # log info
-            if self.log_dir is not None and not self.disable_logs: 
+            if self.log_dir is not None and not self.disable_logs:
                 # Log information
                 self.log(locals())
                 # Periodic ODE/SDE evaluation (TruDi-style); no-op unless eval_interval > 0
@@ -513,9 +504,11 @@ class OnPolicyRunner:
         eval_env = getattr(self.env, "eval_env", None) or self.env
         shares_train_env = eval_env is self.env
         try:
-            modes = [("ode", True)] if self._eval_modes == ("ode",) else \
-                    [("", False)] if self._eval_modes == ("sde",) else \
-                    [("ode", True), ("", False)]
+            modes = (
+                [("ode", True)]
+                if self._eval_modes == ("ode",)
+                else [("", False)] if self._eval_modes == ("sde",) else [("ode", True), ("", False)]
+            )
             for tag, deterministic in modes:
                 obs, _ = eval_env.reset()
                 n = eval_env.num_envs
@@ -558,8 +551,10 @@ class OnPolicyRunner:
                 self.writer.add_scalar(f"eval/success{suffix}", hits / eps, it)
                 self.writer.add_scalar(f"eval/episode_return{suffix}", sum(rets) / len(rets), it)
                 self.writer.add_scalar(f"eval/episode_length{suffix}", sum(lens) / len(lens), it)
-                print(f"  [eval{suffix or '_sde'}] episodes={eps} "
-                      f"success={hits / eps:.4f} return={sum(rets) / len(rets):.3f}")
+                print(
+                    f"  [eval{suffix or '_sde'}] episodes={eps} "
+                    f"success={hits / eps:.4f} return={sum(rets) / len(rets):.3f}"
+                )
         except Exception as exc:  # noqa: BLE001 — eval must never kill a training run
             self._eval_failed = True
             print(f"[eval][FAIL] skipped ({type(exc).__name__}: {exc})")
@@ -634,10 +629,8 @@ class OnPolicyRunner:
         # -- Losses
         for key, value in locs["loss_dict"].items():
             # A key that already carries its own namespace (contains "/") is logged
-            # verbatim, so an algorithm can emit metrics under a foreign schema --
-            # e.g. REPPODIME mirrors the TruDi reference's `actor/kl`, `critic/qf_loss`
-            # names so our runs and theirs overlay directly in wandb. Everything else
-            # keeps the historical "Loss/" prefix.
+            # verbatim, so an algorithm can emit metrics under its own namespace.
+            # Everything else keeps the historical "Loss/" prefix.
             self.writer.add_scalar(key if "/" in key else f"Loss/{key}", value, locs["it"])
         self.writer.add_scalar("Loss/learning_rate", self.alg.learning_rate, locs["it"])
 
@@ -662,7 +655,7 @@ class OnPolicyRunner:
             is_saferl = self.training_type == "saferl"
             if is_saferl and "costbuffers" in locs:
                 penalty_info = self.alg.get_penalty_info() if hasattr(self.alg, "get_penalty_info") else None
-                
+
                 # Log each constraint separately
                 mean_costs = []
                 total_violations = 0
@@ -670,61 +663,63 @@ class OnPolicyRunner:
                     if len(cost_buffer) > 0:
                         mean_cost = statistics.mean(cost_buffer)
                         mean_costs.append(mean_cost)
-                        
+
                         # Log individual constraint metrics
                         self.writer.add_scalar(f"SafeRL/mean_cost_constraint_{cost_idx}", mean_cost, locs["it"])
-                        self.writer.add_scalar(f"Train/episode_cost_{cost_idx}", mean_cost, locs["it"])  # For cross-algorithm comparison
+                        self.writer.add_scalar(
+                            f"Train/episode_cost_{cost_idx}", mean_cost, locs["it"]
+                        )  # For cross-algorithm comparison
 
                         if penalty_info:
                             cost_limit = penalty_info["cost_limits"][cost_idx]
                             kappa = penalty_info["kappa_list"][cost_idx]
-                            
+
                             # Log individual constraint parameters
                             self.writer.add_scalar(f"SafeRL/cost_limit_constraint_{cost_idx}", cost_limit, locs["it"])
                             self.writer.add_scalar(f"SafeRL/penalty_factor_constraint_{cost_idx}", kappa, locs["it"])
-                            
+
                             # Constraint violation for this specific constraint
                             violation = mean_cost > cost_limit
-                            self.writer.add_scalar(f"SafeRL/violation_constraint_{cost_idx}", float(violation), locs["it"])
-                            
+                            self.writer.add_scalar(
+                                f"SafeRL/violation_constraint_{cost_idx}", float(violation), locs["it"]
+                            )
+
                             # Normalized cost ratio (cost/limit) - more meaningful than absolute values
                             cost_ratio = mean_cost / cost_limit if cost_limit > 0 else 0
                             self.writer.add_scalar(f"SafeRL/cost_ratio_constraint_{cost_idx}", cost_ratio, locs["it"])
-                            
+
                             if violation:
                                 total_violations += 1
-                
+
                 # Log overall constraint violation status
                 if penalty_info:
                     self.writer.add_scalar("SafeRL/total_violations", total_violations, locs["it"])
                     self.writer.add_scalar("SafeRL/penalty_factor_avg", penalty_info["kappa"], locs["it"])
-                
+
                 # Log overall mean cost under Train/ (average across constraints)
                 if mean_costs:
                     self.writer.add_scalar("Train/mean_cost", statistics.mean(mean_costs), locs["it"])
-                    
+
                     # PPOL_PID specific logging
                     if isinstance(self.alg, PPOL_PID) and "pid_gains" in penalty_info:
                         kp, ki, kd = penalty_info["pid_gains"]
                         self.writer.add_scalar("SafeRL/PID_Kp", kp, locs["it"])
                         self.writer.add_scalar("SafeRL/PID_Ki", ki, locs["it"])
                         self.writer.add_scalar("SafeRL/PID_Kd", kd, locs["it"])
-                        
+
                         # Log lambda statistics
                         self.writer.add_scalar("SafeRL/lambda_mean", penalty_info["lambda_mean"], locs["it"])
                         self.writer.add_scalar("SafeRL/lambda_max", penalty_info["lambda_max"], locs["it"])
                         self.writer.add_scalar("SafeRL/lambda_min", penalty_info["lambda_min"], locs["it"])
-                        
+
                         # Log integral errors for PID
                         for cost_idx, integral_error in enumerate(penalty_info["integral_errors"]):
-                            self.writer.add_scalar(f"SafeRL/integral_error_constraint_{cost_idx}", integral_error, locs["it"])
+                            self.writer.add_scalar(
+                                f"SafeRL/integral_error_constraint_{cost_idx}", integral_error, locs["it"]
+                            )
             # everything else
             self.writer.add_scalar("Train/episode_reward", statistics.mean(locs["rewbuffer"]), locs["it"])
             self.writer.add_scalar("Train/episode_length", statistics.mean(locs["lenbuffer"]), locs["it"])
-            if self._trudi_schema:
-                # Mirror under the TruDi reference's names so the curves overlay.
-                self.writer.add_scalar("train/return", statistics.mean(locs["rewbuffer"]), locs["it"])
-                self.writer.add_scalar("train/episode_len", statistics.mean(locs["lenbuffer"]), locs["it"])
             if self.logger_type != "wandb":  # wandb does not support non-integer x-axis logging
                 self.writer.add_scalar("Train/mean_reward/time", statistics.mean(locs["rewbuffer"]), self.tot_time)
                 self.writer.add_scalar(
@@ -754,21 +749,21 @@ class OnPolicyRunner:
             # -- SafeRL costs (individual constraints)
             if is_saferl and "costbuffers" in locs:
                 penalty_info = self.alg.get_penalty_info() if hasattr(self.alg, "get_penalty_info") else None
-                
+
                 # Display each constraint separately
                 for cost_idx, cost_buffer in enumerate(locs["costbuffers"]):
                     if len(cost_buffer) > 0:
                         mean_cost = statistics.mean(cost_buffer)
-                        
+
                         if penalty_info:
                             cost_limit = penalty_info["cost_limits"][cost_idx]
                             kappa = penalty_info["kappa_list"][cost_idx]
                             violation_status = "VIOLATION" if mean_cost > cost_limit else "OK"
                             cost_ratio = mean_cost / cost_limit if cost_limit > 0 else 0
-                            
+
                             log_string += f"""{'Constraint %d cost:' % cost_idx:>{pad}} {mean_cost:.3f} (ratio: {cost_ratio:.2f})\n"""
                             log_string += f"""{'Constraint %d status:' % cost_idx:>{pad}} {violation_status} (limit: {cost_limit:.2f})\n"""
-                            
+
                             # Display kappa (penalty factor for P3O, lambda for PPOL_PID)
                             if isinstance(self.alg, PPOL_PID):
                                 log_string += f"""{'Constraint %d λ:' % cost_idx:>{pad}} {kappa:.3f}\n"""
@@ -776,18 +771,18 @@ class OnPolicyRunner:
                                 log_string += f"""{'Constraint %d κ:' % cost_idx:>{pad}} {kappa:.3f}\n"""
                         else:
                             log_string += f"""{'Constraint %d cost:' % cost_idx:>{pad}} {mean_cost:.3f}\n"""
-                
+
                 # PPOL_PID specific console logging
                 if isinstance(self.alg, PPOL_PID) and penalty_info and "pid_gains" in penalty_info:
                     kp, ki, kd = penalty_info["pid_gains"]
                     log_string += f"""{'PID gains (Kp,Ki,Kd):':>{pad}} ({kp:.4f}, {ki:.6f}, {kd:.3f})\n"""
                     log_string += f"""{'Lambda (λ) stats:':>{pad}} mean={penalty_info['lambda_mean']:.3f}, max={penalty_info['lambda_max']:.3f}, min={penalty_info['lambda_min']:.3f}\n"""
-                    
+
                     # Show integral errors if available
                     if "integral_errors" in penalty_info and penalty_info["integral_errors"]:
                         integral_str = ", ".join([f"{err:.3f}" for err in penalty_info["integral_errors"]])
                         log_string += f"""{'Integral errors:':>{pad}} [{integral_str}]\n"""
-            
+
             # -- episode info
             log_string += f"""{'Mean episode length:':>{pad}} {statistics.mean(locs['lenbuffer']):.2f}\n"""
         else:

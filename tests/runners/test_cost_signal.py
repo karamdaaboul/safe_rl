@@ -21,10 +21,15 @@ class _CostEnv:
 
     def step(self, actions):
         costs = torch.tensor([1.0, 0.0])
-        return torch.zeros(NUM_ENVS, NUM_OBS), torch.zeros(NUM_ENVS), torch.zeros(NUM_ENVS), {
-            "observations": {},
-            "costs": costs,
-        }
+        return (
+            torch.zeros(NUM_ENVS, NUM_OBS),
+            torch.zeros(NUM_ENVS),
+            torch.zeros(NUM_ENVS),
+            {
+                "observations": {},
+                "costs": costs,
+            },
+        )
 
 
 def _runner(log_dir=None, **runner_cfg) -> OnPolicyRunner:

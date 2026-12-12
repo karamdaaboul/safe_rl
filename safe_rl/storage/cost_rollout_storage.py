@@ -57,26 +57,25 @@ class RolloutStorageCMDP:
 
         # Core storage tensors
         self.observations = torch.zeros(num_transitions_per_env, num_envs, *obs_shape, device=self.device)
-        
+
         if privileged_obs_shape is not None:
             self.privileged_observations = torch.zeros(
                 num_transitions_per_env, num_envs, *privileged_obs_shape, device=self.device
             )
         else:
             self.privileged_observations = None
-            
+
         self.rewards = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
-        
+
         # Cost storage for multiple constraints
         if cost_shape is not None:
             self.costs = torch.zeros(num_transitions_per_env, num_envs, *cost_shape, device=self.device)
         else:
             # Backward compatibility: single cost
             self.costs = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
-            
+
         self.actions = torch.zeros(num_transitions_per_env, num_envs, *actions_shape, device=self.device)
         self.dones = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device).byte()
-
 
         # For distillation
         if training_type == "distillation":
@@ -85,22 +84,22 @@ class RolloutStorageCMDP:
         # For reinforcement learning
         if training_type in ["rl", "saferl"]:
             self.values = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
-            
+
             # SINGLE cost critic with multiple output neurons
             if cost_shape is not None:
                 self.cost_values = torch.zeros(num_transitions_per_env, num_envs, *cost_shape, device=self.device)
             else:
                 # Backward compatibility
                 self.cost_values = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
-                
+
             self.actions_log_prob = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
             self.mu = torch.zeros(num_transitions_per_env, num_envs, *actions_shape, device=self.device)
             self.sigma = torch.zeros(num_transitions_per_env, num_envs, *actions_shape, device=self.device)
-            
+
             # Returns and advantages
             self.returns = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
             self.advantages = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
-            
+
             # Cost returns and advantages for multiple cost outputs
             if cost_shape is not None:
                 self.cost_returns = torch.zeros(num_transitions_per_env, num_envs, *cost_shape, device=self.device)
@@ -137,7 +136,7 @@ class RolloutStorageCMDP:
             self.privileged_observations[self.step].copy_(transition.privileged_observations)
         self.actions[self.step].copy_(transition.actions)
         self.rewards[self.step].copy_(transition.rewards.view(-1, 1))
-        
+
         # Handle cost vectors
         if transition.costs is not None:
             if self.cost_shape is not None:
@@ -156,7 +155,7 @@ class RolloutStorageCMDP:
                     self.costs[self.step].copy_(cost_tensor.view(-1, 1))
                 else:
                     self.costs[self.step].copy_(transition.costs.view(-1, 1))
-                    
+
         self.dones[self.step].copy_(transition.dones.view(-1, 1))
 
         # For distillation
@@ -166,7 +165,7 @@ class RolloutStorageCMDP:
         # For reinforcement learning
         if self.training_type in ["rl", "saferl"]:
             self.values[self.step].copy_(transition.values.view(-1, 1))
-            
+
             # Handle single cost critic with multiple outputs
             if transition.cost_values is not None:
                 if self.cost_shape is not None:
@@ -178,7 +177,7 @@ class RolloutStorageCMDP:
                 else:
                     # Backward compatibility: single cost output
                     self.cost_values[self.step].copy_(transition.cost_values.view(-1, 1))
-                        
+
             self.actions_log_prob[self.step].copy_(transition.actions_log_prob.view(-1, 1))
             self.mu[self.step].copy_(transition.action_mean)
             self.sigma[self.step].copy_(transition.action_sigma)
@@ -223,7 +222,7 @@ class RolloutStorageCMDP:
         """
         if self.training_type not in ["rl", "saferl"]:
             raise ValueError("Episode costs are only available for reinforcement learning training.")
-        
+
         # Use GAE cost returns for constraint violation detection
         if self.cost_shape is not None:
             # Multiple costs case - use cost returns (GAE estimates of episode costs)
@@ -264,54 +263,56 @@ class RolloutStorageCMDP:
         """
         if self.training_type not in ["rl", "saferl"]:
             raise ValueError("Cost returns can only be computed for reinforcement learning training.")
-        
+
         if self.cost_shape is not None:
             # Single cost critic with multiple output neurons - vectorized computation
             cost_advantage = torch.zeros_like(self.cost_advantages[0])  # Shape: (num_envs, num_costs)
-            
+
             for step in reversed(range(self.num_transitions_per_env)):
                 # If we are at the last step, bootstrap the cost return value
                 if step == self.num_transitions_per_env - 1:
                     next_cost_values = last_cost_values  # Shape: (num_envs, num_costs)
                 else:
                     next_cost_values = self.cost_values[step + 1]
-                    
+
                 # 1 if we are not in a terminal state, 0 otherwise
                 next_is_not_terminal = 1.0 - self.dones[step].float()  # Shape: (num_envs, 1)
-                
+
                 # Broadcast for multiple costs
                 next_is_not_terminal_broadcast = next_is_not_terminal.expand(-1, self.num_costs)
-                
+
                 # TD error: c_t + gamma * V_c(s_{t+1}) - V_c(s_t) for each cost output
-                cost_delta = (self.costs[step] + 
-                             next_is_not_terminal_broadcast * gamma * next_cost_values - 
-                             self.cost_values[step])
-                
+                cost_delta = (
+                    self.costs[step]
+                    + next_is_not_terminal_broadcast * gamma * next_cost_values
+                    - self.cost_values[step]
+                )
+
                 # Cost Advantage: A_c(s_t, a_t) = cost_delta_t + gamma * lambda * A_c(s_{t+1}, a_{t+1})
                 cost_advantage = cost_delta + next_is_not_terminal_broadcast * gamma * lam * cost_advantage
-                
+
                 # Cost Return: R_c_t = A_c(s_t, a_t) + V_c(s_t)
                 self.cost_returns[step] = cost_advantage + self.cost_values[step]
-                
+
         else:
             # Single cost case - backward compatibility
             cost_advantage = 0
-            
+
             for step in reversed(range(self.num_transitions_per_env)):
                 if step == self.num_transitions_per_env - 1:
                     next_cost_values = last_cost_values
                 else:
                     next_cost_values = self.cost_values[step + 1]
-                    
+
                 next_is_not_terminal = 1.0 - self.dones[step].float()
-                
+
                 cost_delta = self.costs[step] + next_is_not_terminal * gamma * next_cost_values - self.cost_values[step]
                 cost_advantage = cost_delta + next_is_not_terminal * gamma * lam * cost_advantage
                 self.cost_returns[step] = cost_advantage + self.cost_values[step]
 
         # Compute the cost advantages
         self.cost_advantages = self.cost_returns - self.cost_values
-        
+
         # Mean-center cost advantages only; trust-region safe RL (CPO/PCPO) relies on the
         # magnitude of the cost gradient being comparable to the raw violation budget c_hat,
         # which std-normalization would destroy.
@@ -333,13 +334,15 @@ class RolloutStorageCMDP:
                 privileged_observations = self.privileged_observations[i]
             else:
                 privileged_observations = self.observations[i]
-            yield self.observations[i], privileged_observations, self.actions[i], self.privileged_actions[i], self.dones[i]
+            yield self.observations[i], privileged_observations, self.actions[i], self.privileged_actions[
+                i
+            ], self.dones[i]
 
     # For reinforcement learning with feedforward networks
     def mini_batch_generator(self, num_mini_batches, num_epochs=8):
         if self.training_type not in ["rl", "saferl"]:
             raise ValueError("This function is only available for reinforcement learning training.")
-            
+
         batch_size = self.num_envs * self.num_transitions_per_env
         mini_batch_size = batch_size // num_mini_batches
         indices = torch.randperm(num_mini_batches * mini_batch_size, requires_grad=False, device=self.device)
@@ -413,16 +416,29 @@ class RolloutStorageCMDP:
                     rnd_state_batch = None
 
                 # Yield the mini-batch
-                yield (obs_batch, privileged_observations_batch, actions_batch, target_values_batch, 
-                       advantages_batch, returns_batch, target_cost_values_batch, cost_advantages_batch, 
-                       returns_cost_batch, old_actions_log_prob_batch, old_mu_batch, old_sigma_batch, 
-                       (None, None), None, rnd_state_batch)
+                yield (
+                    obs_batch,
+                    privileged_observations_batch,
+                    actions_batch,
+                    target_values_batch,
+                    advantages_batch,
+                    returns_batch,
+                    target_cost_values_batch,
+                    cost_advantages_batch,
+                    returns_cost_batch,
+                    old_actions_log_prob_batch,
+                    old_mu_batch,
+                    old_sigma_batch,
+                    (None, None),
+                    None,
+                    rnd_state_batch,
+                )
 
     # For reinforcement learning with recurrent networks
     def recurrent_mini_batch_generator(self, num_mini_batches, num_epochs=8):
         if self.training_type not in ["rl", "saferl"]:
             raise ValueError("This function is only available for reinforcement learning training.")
-            
+
         padded_obs_trajectories, trajectory_masks = split_and_pad_trajectories(self.observations, self.dones)
         if self.privileged_observations is not None:
             padded_privileged_obs_trajectories, _ = split_and_pad_trajectories(self.privileged_observations, self.dones)
@@ -463,7 +479,7 @@ class RolloutStorageCMDP:
                 returns_batch = self.returns[:, start:stop]
                 advantages_batch = self.advantages[:, start:stop]
                 values_batch = self.values[:, start:stop]
-                
+
                 # Handle single cost critic with multiple outputs in recurrent case
                 if self.cost_values is not None:
                     cost_values_batch = self.cost_values[:, start:stop]
@@ -473,7 +489,7 @@ class RolloutStorageCMDP:
                     cost_values_batch = None
                     cost_advantages_batch = None
                     cost_returns_batch = None
-                    
+
                 old_actions_log_prob_batch = self.actions_log_prob[:, start:stop]
 
                 # Reshape hidden states for recurrent networks
@@ -495,9 +511,22 @@ class RolloutStorageCMDP:
                 hid_c_batch = hid_c_batch if len(hid_c_batch) == 1 else hid_c_batch
 
                 # Yield the mini-batch
-                yield (obs_batch, privileged_obs_batch, actions_batch, values_batch, 
-                       advantages_batch, returns_batch, cost_values_batch, cost_advantages_batch, 
-                       cost_returns_batch, old_actions_log_prob_batch, old_mu_batch, old_sigma_batch, 
-                       (hid_a_batch, hid_c_batch), masks_batch, rnd_state_batch)
+                yield (
+                    obs_batch,
+                    privileged_obs_batch,
+                    actions_batch,
+                    values_batch,
+                    advantages_batch,
+                    returns_batch,
+                    cost_values_batch,
+                    cost_advantages_batch,
+                    cost_returns_batch,
+                    old_actions_log_prob_batch,
+                    old_mu_batch,
+                    old_sigma_batch,
+                    (hid_a_batch, hid_c_batch),
+                    masks_batch,
+                    rnd_state_batch,
+                )
 
                 first_traj = last_traj

@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import math
-from copy import deepcopy
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
+from copy import deepcopy
 
 from safe_rl.models.critic import quantile_huber_loss
-from safe_rl.modules.reward_normalization import RewardNormalization
 from safe_rl.models.sac_actor_critic import SACActorCritic
+from safe_rl.modules.reward_normalization import RewardNormalization
 from safe_rl.storage.replay_storage import ReplayStorage
 from safe_rl.utils.torch_utils import resolve_optimizer
 

@@ -2,15 +2,13 @@
 
 These live in the library rather than in ``scripts/eval/unitree_mjlab.py`` so they can
 be unit-tested without importing mjlab (the eval script performs heavy mjlab/task
-registration at module import). The evaluation protocol they implement is frozen in
-``reports/EVAL_PROTOCOL.md``.
+registration at module import).
 """
 
 from __future__ import annotations
 
-from typing import Any
-
 import torch
+from typing import Any
 
 
 def make_q_argmax_policy(policy_module: Any, num_samples: int):
@@ -43,7 +41,7 @@ def make_q_argmax_policy(policy_module: Any, num_samples: int):
         batch = actor_obs.shape[0]
         num_actions = policy_module.num_actions
         # Candidates: the mode (so Q-argmax never scores worse than the mode) + N samples.
-        samples = dist.sample((num_samples,))                             # [N, B, A]
+        samples = dist.sample((num_samples,))  # [N, B, A]
         candidates = torch.cat([dist.mean.unsqueeze(0), samples], dim=0)  # [N+1, B, A]
         if getattr(policy_module, "squash", "none") == "tanh":
             # The action box is NOT optional here: the policy emits `b + c * tanh(u)`,
@@ -57,8 +55,8 @@ def make_q_argmax_policy(policy_module: Any, num_samples: int):
         # evaluate_q normalizes critic_obs internally; broadcast obs over candidates.
         flat_obs = critic_obs.unsqueeze(0).expand(num_cand, batch, -1).reshape(num_cand * batch, -1)
         flat_act = candidates.reshape(num_cand * batch, num_actions)
-        q = policy_module.evaluate_q(flat_obs, flat_act).reshape(num_cand, batch)   # [N+1, B]
-        best = q.argmax(dim=0)                                            # [B]
+        q = policy_module.evaluate_q(flat_obs, flat_act).reshape(num_cand, batch)  # [N+1, B]
+        best = q.argmax(dim=0)  # [B]
         return candidates[best, torch.arange(batch, device=candidates.device)]
 
     return select

@@ -61,7 +61,9 @@ class _StubEnv:
         extras = {
             "observations": {},
             "time_outs": dones.float(),
-            "success_flag": torch.ones(self.num_envs, dtype=torch.bool) if done else torch.zeros(self.num_envs, dtype=torch.bool),
+            "success_flag": (
+                torch.ones(self.num_envs, dtype=torch.bool) if done else torch.zeros(self.num_envs, dtype=torch.bool)
+            ),
         }
         return torch.zeros(self.num_envs, self.num_obs), rewards, dones, extras
 

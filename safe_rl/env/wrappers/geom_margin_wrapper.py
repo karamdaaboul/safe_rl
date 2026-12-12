@@ -33,9 +33,7 @@ class GeometricMarginWrapper(gymnasium.Wrapper):
         super().__init__(env)
         task = env.unwrapped.task
         if not hasattr(task, "hazards") or task.hazards.num == 0:
-            raise ValueError(
-                f"GeometricMarginWrapper needs a task with hazards; {type(task).__name__} has none."
-            )
+            raise ValueError(f"GeometricMarginWrapper needs a task with hazards; {type(task).__name__} has none.")
         if d_safe <= task.hazards.size:
             raise ValueError(
                 f"d_safe={d_safe} must exceed the hazard radius {task.hazards.size} "

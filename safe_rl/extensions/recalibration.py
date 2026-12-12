@@ -17,10 +17,9 @@ Pure functions plus a small stateful buffer; no training-loop imports.
 
 from __future__ import annotations
 
+import numpy as np
 from collections import deque
 from typing import Iterable
-
-import numpy as np
 
 
 class PITRecalibrator:
@@ -40,8 +39,8 @@ class PITRecalibrator:
         self.capacity = int(capacity)
         self.min_samples = int(min_samples)
         self._buf: deque[float] = deque(maxlen=self.capacity)
-        self._x: np.ndarray | None = None   # sorted PIT values
-        self._y: np.ndarray | None = None   # isotonic-fitted targets
+        self._x: np.ndarray | None = None  # sorted PIT values
+        self._y: np.ndarray | None = None  # isotonic-fitted targets
 
     def __len__(self) -> int:
         return len(self._buf)
@@ -83,10 +82,13 @@ class PITRecalibrator:
         return np.interp(np.clip(arr, 0.0, 1.0), self._x, self._y, left=0.0, right=1.0)
 
     def state_dict(self) -> dict:
-        return {"capacity": self.capacity, "min_samples": self.min_samples,
-                "buf": list(self._buf),
-                "x": None if self._x is None else self._x.tolist(),
-                "y": None if self._y is None else self._y.tolist()}
+        return {
+            "capacity": self.capacity,
+            "min_samples": self.min_samples,
+            "buf": list(self._buf),
+            "x": None if self._x is None else self._x.tolist(),
+            "y": None if self._y is None else self._y.tolist(),
+        }
 
     def load_state_dict(self, state: dict) -> None:
         self.capacity = int(state["capacity"])
@@ -104,9 +106,7 @@ def recalibrate_cdf(cdf: np.ndarray, recalibrator: PITRecalibrator) -> np.ndarra
     return out
 
 
-def recalibrate_distribution(
-    atoms: np.ndarray, probs: np.ndarray, recalibrator: PITRecalibrator
-) -> np.ndarray:
+def recalibrate_distribution(atoms: np.ndarray, probs: np.ndarray, recalibrator: PITRecalibrator) -> np.ndarray:
     """Remap a categorical distribution's CDF through R and return the new probabilities.
 
     ``atoms`` is accepted for interface symmetry with the critic (the support is unchanged;

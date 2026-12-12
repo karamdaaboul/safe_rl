@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
-
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from typing import Any, Dict, List, Optional, Tuple
 
 from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
@@ -230,13 +229,19 @@ class PCRPO:
         return torch.cat(flat)
 
     # ------------------------------------------------------------------ KL / Fisher
-    def _kl_gaussian(self, mu_new: torch.Tensor, std_new: torch.Tensor,
-                     mu_old: torch.Tensor, std_old: torch.Tensor) -> torch.Tensor:
+    def _kl_gaussian(
+        self, mu_new: torch.Tensor, std_new: torch.Tensor, mu_old: torch.Tensor, std_old: torch.Tensor
+    ) -> torch.Tensor:
         mu_old = mu_old.detach()
         std_old = std_old.detach()
         log_std_new = torch.log(std_new + 1e-8)
         log_std_old = torch.log(std_old + 1e-8)
-        kl = log_std_old - log_std_new + (std_old.pow(2) + (mu_old - mu_new).pow(2)) / (2.0 * std_new.pow(2) + 1e-8) - 0.5
+        kl = (
+            log_std_old
+            - log_std_new
+            + (std_old.pow(2) + (mu_old - mu_new).pow(2)) / (2.0 * std_new.pow(2) + 1e-8)
+            - 0.5
+        )
         return kl.sum(dim=-1)
 
     def _current_policy_kl(self, obs_batch: torch.Tensor) -> torch.Tensor:
@@ -255,7 +260,9 @@ class PCRPO:
         flat_hvp = self._flat_grad(hvp)
         return flat_hvp + self.cg_damping * vector
 
-    def _conjugate_gradient(self, obs_batch: torch.Tensor, b: torch.Tensor, residual_tol: float = 1e-10) -> torch.Tensor:
+    def _conjugate_gradient(
+        self, obs_batch: torch.Tensor, b: torch.Tensor, residual_tol: float = 1e-10
+    ) -> torch.Tensor:
         x = torch.zeros_like(b)
         r = b.clone()
         p = b.clone()
@@ -273,8 +280,9 @@ class PCRPO:
         return x
 
     # ------------------------------------------------------------------ critics
-    def _value_loss(self, values: torch.Tensor, value_preds: torch.Tensor, returns: torch.Tensor,
-                    use_clipped: bool) -> torch.Tensor:
+    def _value_loss(
+        self, values: torch.Tensor, value_preds: torch.Tensor, returns: torch.Tensor, use_clipped: bool
+    ) -> torch.Tensor:
         if use_clipped:
             clipped = value_preds + (values - value_preds).clamp(-self.clip_param, self.clip_param)
             errors = (values - returns).pow(2)
@@ -283,13 +291,28 @@ class PCRPO:
         return (returns - values).pow(2).mean()
 
     def _update_critics(self, batch: Tuple) -> Tuple[float, float]:
-        (obs_batch, critic_obs_batch, actions_batch, target_values_batch,
-         advantages_batch, returns_batch, target_cost_values_batch, cost_advantages_batch,
-         returns_cost_batch, old_actions_log_prob_batch,
-         old_mu_batch, old_sigma_batch, hid_states_batch, masks_batch, rnd_state_batch) = batch
+        (
+            obs_batch,
+            critic_obs_batch,
+            actions_batch,
+            target_values_batch,
+            advantages_batch,
+            returns_batch,
+            target_cost_values_batch,
+            cost_advantages_batch,
+            returns_cost_batch,
+            old_actions_log_prob_batch,
+            old_mu_batch,
+            old_sigma_batch,
+            hid_states_batch,
+            masks_batch,
+            rnd_state_batch,
+        ) = batch
 
         value_batch = self.policy.evaluate(critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
-        cost_value_batch = self.policy.evaluate_cost(critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
+        cost_value_batch = self.policy.evaluate_cost(
+            critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1]
+        )
 
         value_loss = self._value_loss(value_batch, target_values_batch, returns_batch, self.use_clipped_value_loss)
         if self.use_clipped_cost_loss:
@@ -313,15 +336,25 @@ class PCRPO:
         return value_loss.item(), cost_loss.item()
 
     # ------------------------------------------------------------------ TRPO sub-steps
-    def _reward_surrogate(self, obs_batch: torch.Tensor, actions_batch: torch.Tensor,
-                          old_log_probs: torch.Tensor, advantages: torch.Tensor) -> torch.Tensor:
+    def _reward_surrogate(
+        self,
+        obs_batch: torch.Tensor,
+        actions_batch: torch.Tensor,
+        old_log_probs: torch.Tensor,
+        advantages: torch.Tensor,
+    ) -> torch.Tensor:
         self.policy.act(obs_batch)
         log_probs = self.policy.get_actions_log_prob(actions_batch)
         ratio = torch.exp(log_probs - torch.squeeze(old_log_probs))
         return -(ratio * torch.squeeze(advantages)).mean()
 
-    def _cost_surrogate(self, obs_batch: torch.Tensor, actions_batch: torch.Tensor,
-                        old_log_probs: torch.Tensor, cost_advantages: torch.Tensor) -> torch.Tensor:
+    def _cost_surrogate(
+        self,
+        obs_batch: torch.Tensor,
+        actions_batch: torch.Tensor,
+        old_log_probs: torch.Tensor,
+        cost_advantages: torch.Tensor,
+    ) -> torch.Tensor:
         self.policy.act(obs_batch)
         log_probs = self.policy.get_actions_log_prob(actions_batch)
         ratio = torch.exp(log_probs - torch.squeeze(old_log_probs))
@@ -329,8 +362,9 @@ class PCRPO:
         cost_adv = cost_advantages.view(ratio.shape[0], -1).sum(dim=-1)
         return (ratio * cost_adv).mean()
 
-    def _trpo_step_reward(self, obs_batch, actions_batch, old_log_probs, advantages,
-                          old_mu, old_sigma) -> Tuple[torch.Tensor, float]:
+    def _trpo_step_reward(
+        self, obs_batch, actions_batch, old_log_probs, advantages, old_mu, old_sigma
+    ) -> Tuple[torch.Tensor, float]:
         """Run a TRPO natural-gradient step targeting the reward surrogate and return the
         parameter delta (best_params - pre_params) along with the accepted loss improvement."""
         reward_loss = self._reward_surrogate(obs_batch, actions_batch, old_log_probs, advantages)
@@ -348,14 +382,12 @@ class PCRPO:
         best_improve = 0.0
 
         for i in range(self.ls_step):
-            new_params = pre_params - self.fraction_coef * (self.line_search_fraction ** i) * fullstep
+            new_params = pre_params - self.fraction_coef * (self.line_search_fraction**i) * fullstep
             self._set_flat_params(self.policy.actor, new_params)
             with torch.no_grad():
                 new_reward_loss = self._reward_surrogate(obs_batch, actions_batch, old_log_probs, advantages)
                 self.policy.act(obs_batch)
-                kl = self._kl_gaussian(
-                    self.policy.action_mean, self.policy.action_std, old_mu, old_sigma
-                ).mean()
+                kl = self._kl_gaussian(self.policy.action_mean, self.policy.action_std, old_mu, old_sigma).mean()
             loss_improve = new_reward_loss.item() - reward_loss_np
             if kl.item() < self.kl_threshold and loss_improve < best_improve:
                 best_improve = loss_improve
@@ -364,8 +396,9 @@ class PCRPO:
         self._set_flat_params(self.policy.actor, pre_params)
         return best_delta, best_improve
 
-    def _trpo_step_cost(self, obs_batch, actions_batch, old_log_probs, cost_advantages,
-                        old_mu, old_sigma) -> Tuple[torch.Tensor, float]:
+    def _trpo_step_cost(
+        self, obs_batch, actions_batch, old_log_probs, cost_advantages, old_mu, old_sigma
+    ) -> Tuple[torch.Tensor, float]:
         cost_loss = self._cost_surrogate(obs_batch, actions_batch, old_log_probs, cost_advantages)
         grads = torch.autograd.grad(cost_loss, self.policy.actor.parameters(), retain_graph=True, allow_unused=True)
         flat_grad = self._flat_grad(grads).detach()
@@ -381,14 +414,12 @@ class PCRPO:
         best_improve = 0.0
 
         for i in range(self.ls_step):
-            new_params = pre_params - self.fraction_coef * (self.line_search_fraction ** i) * fullstep
+            new_params = pre_params - self.fraction_coef * (self.line_search_fraction**i) * fullstep
             self._set_flat_params(self.policy.actor, new_params)
             with torch.no_grad():
                 new_cost_loss = self._cost_surrogate(obs_batch, actions_batch, old_log_probs, cost_advantages)
                 self.policy.act(obs_batch)
-                kl = self._kl_gaussian(
-                    self.policy.action_mean, self.policy.action_std, old_mu, old_sigma
-                ).mean()
+                kl = self._kl_gaussian(self.policy.action_mean, self.policy.action_std, old_mu, old_sigma).mean()
             loss_improve = new_cost_loss.item() - cost_loss_np
             if kl.item() < self.kl_threshold and loss_improve < best_improve:
                 best_improve = loss_improve
@@ -416,10 +447,23 @@ class PCRPO:
             generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
 
         for batch in generator:
-            (obs_batch, critic_obs_batch, actions_batch, target_values_batch,
-             advantages_batch, returns_batch, target_cost_values_batch, cost_advantages_batch,
-             returns_cost_batch, old_actions_log_prob_batch,
-             old_mu_batch, old_sigma_batch, hid_states_batch, masks_batch, rnd_state_batch) = batch
+            (
+                obs_batch,
+                critic_obs_batch,
+                actions_batch,
+                target_values_batch,
+                advantages_batch,
+                returns_batch,
+                target_cost_values_batch,
+                cost_advantages_batch,
+                returns_cost_batch,
+                old_actions_log_prob_batch,
+                old_mu_batch,
+                old_sigma_batch,
+                hid_states_batch,
+                masks_batch,
+                rnd_state_batch,
+            ) = batch
 
             if self.normalize_advantage_per_mini_batch:
                 with torch.no_grad():
@@ -430,14 +474,22 @@ class PCRPO:
             pre_actor_params = self._flat_params(self.policy.actor)
 
             reward_delta, reward_improve = self._trpo_step_reward(
-                obs_batch, actions_batch, old_actions_log_prob_batch, advantages_batch,
-                old_mu_batch, old_sigma_batch,
+                obs_batch,
+                actions_batch,
+                old_actions_log_prob_batch,
+                advantages_batch,
+                old_mu_batch,
+                old_sigma_batch,
             )
 
             if violated:
                 cost_delta, cost_improve = self._trpo_step_cost(
-                    obs_batch, actions_batch, old_actions_log_prob_batch, cost_advantages_batch,
-                    old_mu_batch, old_sigma_batch,
+                    obs_batch,
+                    actions_batch,
+                    old_actions_log_prob_batch,
+                    cost_advantages_batch,
+                    old_mu_batch,
+                    old_sigma_batch,
                 )
                 final_delta = _pcgrad(reward_delta, cost_delta)
                 projection_count += 1

@@ -1,14 +1,13 @@
 from __future__ import annotations
 
+import torch
+import torch.nn as nn
 from copy import deepcopy
 from typing import Any, NoReturn
 
-import torch
-import torch.nn as nn
-
-from safe_rl.modules.action_bounds import BOUND_KEYS, uniform_in_box
 from safe_rl.models.actor import StochasticActor
 from safe_rl.models.critic import DistributionalCritic, StandardCritic
+from safe_rl.modules.action_bounds import BOUND_KEYS, uniform_in_box
 from safe_rl.modules.normalization import ExplicitEmpiricalNormalization
 
 

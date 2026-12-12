@@ -15,9 +15,8 @@ Notes:
 
 from __future__ import annotations
 
-from typing import Any
-
 import torch
+from typing import Any
 
 from .vec_env import VecEnv
 
@@ -51,7 +50,7 @@ class BraxVecEnv(VecEnv):
 
         assert env_id.startswith("Brax"), env_id
         self.env_id = env_id
-        env_name = env_id[len("Brax"):].lower()
+        env_name = env_id[len("Brax") :].lower()
 
         self.num_envs = int(num_envs)
         self.device = torch.device(device)

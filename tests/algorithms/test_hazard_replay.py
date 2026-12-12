@@ -2,8 +2,7 @@
 
 The cost critic on SafetyPointGoal1 sees a cost signal on ~3.4% of transitions, giving a
 Bellman residual whose mean (+0.010) is 36x below its own noise (0.356); it converges to a
-near-constant Q_c (calibration slope 0.165 against a target of 1.0). See
-codex/cvpo-cost-critic-investigation.md.
+near-constant Q_c (calibration slope 0.165 against a target of 1.0).
 
 ``hazard_fraction`` adds a second *sampling view* over the same ReplayStorage -- a hazard
 index pool and a safe index pool -- so the cost critic's batch can be held at a chosen
@@ -291,9 +290,7 @@ def test_draw_positions_are_distinct_and_cover_the_pool() -> None:
         assert bool(((positions >= 0) & (positions < 100)).all())
 
     # k >= pool_size returns the whole pool.
-    assert torch.equal(
-        torch.sort(storage._draw_positions_wor(10, 25))[0], torch.arange(10)
-    )
+    assert torch.equal(torch.sort(storage._draw_positions_wor(10, 25))[0], torch.arange(10))
 
 
 def test_batch_larger_than_buffer_falls_back_to_uniform() -> None:

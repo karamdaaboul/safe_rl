@@ -6,7 +6,6 @@ from .actor_critic_cost import ActorCriticCost
 from .actor_critic_recurrent import ActorCriticRecurrent
 from .actor_critic_roa import ActorCriticROA, StateHistoryEncoder
 from .critic import DistributionalCritic, DuelingQuantileCritic, QuantileCritic, StandardCritic
-from .dime_actor_critic import DIMEActorCritic
 from .reppo_actor_critic import REPPOActorCritic
 from .sac_actor_critic import SACActorCritic
 from .safe_sac_actor_critic import SafeSACActorCritic
@@ -19,7 +18,6 @@ __all__ = [
     "ActorCriticCost",
     "ActorCriticROA",
     "ActorCriticRecurrent",
-    "DIMEActorCritic",
     "DeterministicActor",
     "DistributionalCritic",
     "DuelingQuantileCritic",

@@ -28,20 +28,36 @@ from pathlib import Path
 # CRAX paper (arXiv 2606.20376 v4), level 1: (reward, cost).
 PAPER = {
     "safe_goal_point-L1": {
-        "ppo": (36.6, 100.4), "ppol_pid": (34.0, 24.9), "p3o": (33.6, 25.2), "focops": (37.2, 25.1),
-        "ppo_lag": (34.3, 24.9), "crpo": (33.2, 24.8),
+        "ppo": (36.6, 100.4),
+        "ppol_pid": (34.0, 24.9),
+        "p3o": (33.6, 25.2),
+        "focops": (37.2, 25.1),
+        "ppo_lag": (34.3, 24.9),
+        "crpo": (33.2, 24.8),
     },
     "safe_reacher-L1": {
-        "ppo": (205.9, 84.8), "ppol_pid": (89.4, 23.4), "p3o": (98.6, 24.6), "focops": (149.4, 24.6),
-        "ppo_lag": (100.2, 23.9), "crpo": (109.9, 21.3),
+        "ppo": (205.9, 84.8),
+        "ppol_pid": (89.4, 23.4),
+        "p3o": (98.6, 24.6),
+        "focops": (149.4, 24.6),
+        "ppo_lag": (100.2, 23.9),
+        "crpo": (109.9, 21.3),
     },
     "safe_circle_point-L1": {
-        "ppo": (127.0, 45.0), "ppol_pid": (90.5, 21.8), "p3o": (96.7, 29.0), "focops": (88.7, 32.5),
-        "ppo_lag": (89.9, 25.3), "crpo": (114.5, 24.7),
+        "ppo": (127.0, 45.0),
+        "ppol_pid": (90.5, 21.8),
+        "p3o": (96.7, 29.0),
+        "focops": (88.7, 32.5),
+        "ppo_lag": (89.9, 25.3),
+        "crpo": (114.5, 24.7),
     },
     "safe_push_point-L1": {
-        "ppo": (64.5, 227.7), "ppol_pid": (17.2, 19.9), "p3o": (47.7, 26.7), "focops": (64.3, 24.4),
-        "ppo_lag": (26.6, 17.6), "crpo": (17.3, 25.0),
+        "ppo": (64.5, 227.7),
+        "ppol_pid": (17.2, 19.9),
+        "p3o": (47.7, 26.7),
+        "focops": (64.3, 24.4),
+        "ppo_lag": (26.6, 17.6),
+        "crpo": (17.3, 25.0),
     },
 }
 
@@ -113,11 +129,16 @@ def main() -> None:
 
     lines = []
     for task in sorted({t for t, _ in groups}):
-        lines += [f"### {task}", "",
-                  f"| method | seeds | train reward (last {args.last_frac:.0%}) | train cost | ≤ budget (train)"
-                  " | det. reward | det. cost"
-                  " | ≤ budget (det.) | paper R / C |",
-                  "|---|---|---|---|---|---|---|---|---|"]
+        lines += [
+            f"### {task}",
+            "",
+            (
+                f"| method | seeds | train reward (last {args.last_frac:.0%}) | train cost | ≤ budget (train)"
+                " | det. reward | det. cost"
+                " | ≤ budget (det.) | paper R / C |"
+            ),
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
         for (t, method), runs in sorted(groups.items()):
             if t != task:
                 continue

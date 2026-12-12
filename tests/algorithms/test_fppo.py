@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 import torch
+
+import pytest
 
 from safe_rl.algorithms import FPPO
 from safe_rl.models import ActorCriticCost

@@ -33,7 +33,6 @@ _MODELS = (
     "actor_critic",
     "actor_critic_cost",
     "actor_critic_recurrent",
-    "dime_actor_critic",
     "reppo_actor_critic",
     "sac_actor_critic",
     "safe_sac_actor_critic",

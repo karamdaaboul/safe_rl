@@ -5,8 +5,9 @@ The stepping tests compile one MJX env (about a minute on a GPU), so they share 
 
 from __future__ import annotations
 
-import pytest
 import torch
+
+import pytest
 
 from safe_rl.env.crax_vec_env import parse_crax_env_id
 from tests.conftest import has_module

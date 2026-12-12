@@ -1,7 +1,7 @@
-"""Regressions for the frozen evaluation protocol (reports/EVAL_PROTOCOL.md).
+"""Regressions for the mjlab evaluation protocol.
 
-Two defects in the pre-V0 evaluator would have silently invalidated the mode-alignment
-program's conclusions. Both are guarded here.
+Two defects in an earlier version of the evaluator silently biased its results. Both are
+guarded here.
 
 R1  Q-argmax scored and executed *pre-tanh* actions. Training squashes, and
     ``evaluate_q`` does not squash internally, so the critic had only ever seen actions
@@ -217,12 +217,21 @@ def test_q_argmax_with_per_joint_action_bounds():
     """A per-joint box must be applied to the candidates (b + c*tanh), not a scalar."""
     torch.manual_seed(0)
     policy = REPPOActorCritic(
-        num_actor_obs=OBS_DIM, num_critic_obs=CRITIC_OBS_DIM, num_actions=ACT_DIM,
-        actor_type="stochastic", critic_type="distributional", squash="tanh",
+        num_actor_obs=OBS_DIM,
+        num_critic_obs=CRITIC_OBS_DIM,
+        num_actions=ACT_DIM,
+        actor_type="stochastic",
+        critic_type="distributional",
+        squash="tanh",
         action_bounds=[3.0] + [1.0] * (ACT_DIM - 1),
         actor_kwargs={"hidden_dims": [16, 16], "network_type": "mlp"},
-        critic_kwargs={"num_atoms": 11, "v_min": -5.0, "v_max": 5.0, "network_type": "simba",
-                       "network_kwargs": {"hidden_dim": 16, "num_blocks": 1}},
+        critic_kwargs={
+            "num_atoms": 11,
+            "v_min": -5.0,
+            "v_max": 5.0,
+            "network_type": "simba",
+            "network_kwargs": {"hidden_dim": 16, "num_blocks": 1},
+        },
     )
     select = make_q_argmax_policy(policy, num_samples=64)
     actions = select(torch.randn(64, OBS_DIM), torch.randn(64, CRITIC_OBS_DIM))

@@ -20,12 +20,12 @@ layout here would misrepresent both.
 
 from __future__ import annotations
 
-from typing import Any, NoReturn
-
 import torch
 import torch.nn as nn
 from torch.distributions import AffineTransform, Normal, TanhTransform, TransformedDistribution
+from typing import Any, NoReturn
 
+from safe_rl.models.actor import GaussianActor, StochasticActor
 from safe_rl.modules.action_bounds import (
     fill_missing_action_bound_buffers,
     register_action_bound_buffers,
@@ -35,7 +35,6 @@ from safe_rl.modules.action_bounds import (
     sync_scaled_flag,
     uniform_scale_or_none,
 )
-from safe_rl.models.actor import GaussianActor, StochasticActor
 from safe_rl.modules.normalization import EmpiricalNormalization
 
 
@@ -77,7 +76,7 @@ class StochasticActorCriticBase(nn.Module):
 
         # Per-joint action box a = b + c * tanh(u): actions live in [b - c, b + c]
         # rather than (-1, 1). tanh caps |a| at 1, but mjlab locomotion applies no
-        # action clipping and the AGXCave joint-velocity terms scale 0.1 rad/s per
+        # action clipping and joint-velocity action terms scale 0.1 rad/s per
         # unit, so an unbounded-Gaussian policy commands far more -- PPO reaches
         # -2.86..+4.46 on Unitree-Go2-Flat and spends 5-9 % of steps beyond |a| > 1
         # on the excavator arm. The affine is folded into the TransformedDistribution
@@ -87,7 +86,9 @@ class StochasticActorCriticBase(nn.Module):
         # actor_kwargs are lifted out and the inner actor stays a unit tanh actor.
         actor_kwargs = dict(actor_kwargs) if actor_kwargs else {}
         lifted = split_action_bound_kwargs(actor_kwargs)
-        box = dict(action_low=action_low, action_high=action_high, action_bounds=action_bounds, action_scale=action_scale)
+        box = dict(
+            action_low=action_low, action_high=action_high, action_bounds=action_bounds, action_scale=action_scale
+        )
         for key, value in lifted.items():
             current = box.get(key)
             if current is not None and not (key == "action_scale" and float(current) == 1.0):

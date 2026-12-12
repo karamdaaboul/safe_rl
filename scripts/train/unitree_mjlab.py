@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+
 def _add_unitree_repo_to_path() -> None:
     explicit_repo = os.environ.get("UNITREE_RL_MJLAB_PATH")
     candidates = [explicit_repo] if explicit_repo else []
@@ -34,7 +35,7 @@ _add_unitree_repo_to_path()
 import mjlab  # noqa: E402
 import mjlab.tasks  # noqa: E402,F401
 from mjlab.envs import ManagerBasedRlEnvCfg  # noqa: E402
-from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, list_tasks  # noqa: E402
+from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg  # noqa: E402
 from mjlab.tasks.tracking.mdp import MotionCommandCfg  # noqa: E402
 from mjlab.utils.gpu import select_gpus  # noqa: E402
 from mjlab.utils.torch import configure_torch_backends  # noqa: E402
@@ -56,15 +57,12 @@ except Exception as exc:  # noqa: BLE001
     )
 
 import torch  # noqa: E402
+
 import yaml  # noqa: E402
 
 from safe_rl.env import make_env  # noqa: E402
-from safe_rl.env.mjlab_tasks import register_all as _register_safe_rl_mjlab_tasks  # noqa: E402
 from safe_rl.runners import OffPolicyRunner, OnPolicyRunner  # noqa: E402
 from safe_rl.runners.registry import OFF_POLICY_ALGORITHMS  # noqa: E402
-
-# safe_rl-owned mjlab task variants (e.g. Mjlab-Lift-Cube-Yam-Grasp).
-_register_safe_rl_mjlab_tasks()
 
 
 @dataclass
@@ -266,9 +264,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--bounded_actions",
         action="store_true",
-        help="SAC only: bound the stochastic actor per-joint to soft joint limits "
-        "(a = b + c*tanh(x) with the -sum log c_j correction), sourcing bounds from the "
-        "mjlab action manager. Improves initial exploration calibration.",
+        help=(
+            "SAC only: bound the stochastic actor per-joint to soft joint limits "
+            "(a = b + c*tanh(x) with the -sum log c_j correction), sourcing bounds from the "
+            "mjlab action manager. Improves initial exploration calibration."
+        ),
     )
     return parser
 
@@ -310,8 +310,10 @@ def compute_joint_action_bounds(vec_env: Any) -> tuple[list[float], list[float]]
         a_max = r_plus / scale_t
         lows.extend(a_min.cpu().tolist())
         highs.extend(a_max.cpu().tolist())
-        print(f"[INFO] bounded_actions: term '{name}' ({len(q0)} joints) "
-              f"a_min∈[{a_min.min():.3f},{a_min.max():.3f}] a_max∈[{a_max.min():.3f},{a_max.max():.3f}]")
+        print(
+            f"[INFO] bounded_actions: term '{name}' ({len(q0)} joints) "
+            f"a_min∈[{a_min.min():.3f},{a_min.max():.3f}] a_max∈[{a_max.min():.3f},{a_max.max():.3f}]"
+        )
     return lows, highs
 
 
@@ -428,7 +430,10 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
     # Optional per-joint bounded action scaling for the SAC stochastic actor.
     if args.bounded_actions:
         policy_cfg = train_cfg.get("policy", {})
-        if policy_cfg.get("class_name") == "SACActorCritic" and policy_cfg.get("actor_type", "stochastic") == "stochastic":
+        if (
+            policy_cfg.get("class_name") == "SACActorCritic"
+            and policy_cfg.get("actor_type", "stochastic") == "stochastic"
+        ):
             lows, highs = compute_joint_action_bounds(vec_env)
             actor_kwargs = dict(policy_cfg.get("actor_kwargs") or {})
             actor_kwargs["action_low"] = lows
@@ -437,7 +442,10 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
             if rank == 0:
                 print(f"[INFO] bounded_actions: injected per-joint bounds for {len(lows)} actions into the SAC actor")
         elif rank == 0:
-            print(f"[INFO] --bounded_actions ignored: policy is {policy_cfg.get('class_name')} (SAC stochastic actor only)")
+            print(
+                f"[INFO] --bounded_actions ignored: policy is {policy_cfg.get('class_name')} (SAC stochastic actor"
+                " only)"
+            )
 
     if runner_class_name == "OffPolicyRunner" or alg_name in OFF_POLICY_ALGORITHMS:
         if rank == 0:

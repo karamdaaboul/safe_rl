@@ -16,7 +16,6 @@ OFF_POLICY_ALGORITHMS = frozenset(
 ON_POLICY_TRAINING_TYPES = {
     "PPO": "rl",
     "REPPO": "rl",
-    "REPPODIME": "rl",
     "P3O": "saferl",
     "PPOL_PID": "saferl",
     "CUP": "saferl",

@@ -1,8 +1,9 @@
 """Regressions for collected-only SAC normalization and entropy-state restoration."""
+
+import torch
 from copy import deepcopy
 
 import pytest
-import torch
 
 from safe_rl.algorithms import SAC
 from safe_rl.models import SACActorCritic

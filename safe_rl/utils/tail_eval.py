@@ -12,22 +12,32 @@ budget-exceedance rate, plus reward mean/std/sem.
 from __future__ import annotations
 
 import csv
+import numpy as np
 from pathlib import Path
 from typing import Sequence
-
-import numpy as np
 
 CVAR_LEVELS = (0.5, 0.9)
 
 EPISODE_CSV_FIELDS = ("episode", "cost", "reward", "length")
 
 SUMMARY_FIELDS = (
-    "n_episodes", "n_distinct",
-    "cost_mean", "cost_std", "cost_sem", "cost_min", "cost_median",
-    "cost_p90", "cost_p95", "cost_max",
-    "cost_cvar_0.5", "cost_cvar_0.9",
-    "budget_exceedance_rate", "cost_limit",
-    "reward_mean", "reward_std", "reward_sem",
+    "n_episodes",
+    "n_distinct",
+    "cost_mean",
+    "cost_std",
+    "cost_sem",
+    "cost_min",
+    "cost_median",
+    "cost_p90",
+    "cost_p95",
+    "cost_max",
+    "cost_cvar_0.5",
+    "cost_cvar_0.9",
+    "budget_exceedance_rate",
+    "cost_limit",
+    "reward_mean",
+    "reward_std",
+    "reward_sem",
 )
 
 
@@ -110,9 +120,7 @@ def write_episode_csv(
 ) -> Path:
     """Write one row per episode. Per-episode data is kept so the tail can be re-analysed."""
     if not (len(costs) == len(rewards) == len(lengths)):
-        raise ValueError(
-            f"length mismatch: costs {len(costs)}, rewards {len(rewards)}, lengths {len(lengths)}"
-        )
+        raise ValueError(f"length mismatch: costs {len(costs)}, rewards {len(rewards)}, lengths {len(lengths)}")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as f:
@@ -127,14 +135,17 @@ def format_summary(stats: dict) -> str:
     """One-line human-readable summary for logs."""
     dup = ""
     if stats.get("n_distinct", stats["n_episodes"]) < max(2, stats["n_episodes"] // 2):
-        dup = (f"  [WARNING: only {stats['n_distinct']} distinct episodes among "
-               f"{stats['n_episodes']} -- parallel envs may share a seed (the vec env tiles "
-               f"one seed across sub-envs), so the effective sample size is far below n]")
+        dup = (
+            f"  [WARNING: only {stats['n_distinct']} distinct episodes among "
+            f"{stats['n_episodes']} -- parallel envs may share a seed (the vec env tiles "
+            "one seed across sub-envs), so the effective sample size is far below n]"
+        )
     return (
         f"n={stats['n_episodes']} "
         f"reward {stats['reward_mean']:.2f}+-{stats['reward_sem']:.2f} | "
         f"cost mean {stats['cost_mean']:.2f} med {stats['cost_median']:.2f} "
         f"p90 {stats['cost_p90']:.2f} p95 {stats['cost_p95']:.2f} "
         f"CVaR0.5 {stats['cost_cvar_0.5']:.2f} CVaR0.9 {stats['cost_cvar_0.9']:.2f} | "
-        f"over-budget {100 * stats['budget_exceedance_rate']:.1f}%" + dup
+        f"over-budget {100 * stats['budget_exceedance_rate']:.1f}%"
+        + dup
     )

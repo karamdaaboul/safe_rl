@@ -1,14 +1,13 @@
 from __future__ import annotations
 
+import torch
+import torch.nn as nn
 from copy import deepcopy
 from typing import Any, NoReturn
 
-import torch
-import torch.nn as nn
-
-from safe_rl.modules.action_bounds import BOUND_KEYS, uniform_in_box
 from safe_rl.models.actor import DeterministicActor
 from safe_rl.models.critic import DistributionalCritic, StandardCritic
+from safe_rl.modules.action_bounds import BOUND_KEYS, uniform_in_box
 from safe_rl.modules.normalization import EmpiricalNormalization
 
 
@@ -59,9 +58,16 @@ class TD3ActorCritic(nn.Module):
         # -------- Actor --------
         actor_kwargs.setdefault("num_envs", num_envs)
         # Per-joint action box (policy-level spelling; see safe_rl.modules.action_bounds).
-        policy_box = {k: v for k, v in dict(action_low=action_low, action_high=action_high, action_bounds=action_bounds).items() if v is not None}
+        policy_box = {
+            k: v
+            for k, v in dict(action_low=action_low, action_high=action_high, action_bounds=action_bounds).items()
+            if v is not None
+        }
         if policy_box and any(k in actor_kwargs for k in BOUND_KEYS):
-            raise ValueError("Give the action box either on the policy (action_bounds/action_low/action_high) or in actor_kwargs, not both.")
+            raise ValueError(
+                "Give the action box either on the policy (action_bounds/action_low/action_high) or in actor_kwargs,"
+                " not both."
+            )
         actor_kwargs.update(policy_box)
         self.actor = DeterministicActor(
             num_obs=num_actor_obs,

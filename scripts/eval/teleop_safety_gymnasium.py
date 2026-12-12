@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import numpy as np
 import platform
 import re
 import sys
-
-import numpy as np
 
 # GLFW 3.x key codes.
 KEY_ESCAPE = 256

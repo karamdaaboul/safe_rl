@@ -33,10 +33,9 @@ required for any performance claim.
 
 from __future__ import annotations
 
+import numpy as np
 import os
 import random
-
-import numpy as np
 import torch
 
 

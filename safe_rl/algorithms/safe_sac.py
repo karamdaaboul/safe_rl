@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import math
-from collections import deque
-from typing import Any
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from collections import deque
+from typing import Any
 
 from safe_rl.algorithms.sac import SAC
 from safe_rl.models.critic import DuelingQuantileCritic, quantile_huber_loss
@@ -148,7 +147,7 @@ class SafeSAC(SAC):
         optimizer: str = "adam",
         weight_decay: float = 0.0,
         betas: tuple[float, float] = (0.9, 0.999),
-        cost_loss_scale_norm: bool = False,   # scale-free quantile cost loss (see _update_cost_critic_quantile)
+        cost_loss_scale_norm: bool = False,  # scale-free quantile cost loss (see _update_cost_critic_quantile)
         cost_loss_scale_momentum: float = 0.99,
         cost_critic_updates_per_step: int = 1,
         cost_dueling_baseline_k: int = 8,
@@ -187,9 +186,7 @@ class SafeSAC(SAC):
         if cost_limits is None:
             raise ValueError("cost_limits must be provided for Safe SAC")
 
-        super().__init__(
-            policy, optimizer=optimizer, weight_decay=weight_decay, betas=betas, device=device, **kwargs
-        )
+        super().__init__(policy, optimizer=optimizer, weight_decay=weight_decay, betas=betas, device=device, **kwargs)
 
         self.cost_limits = cost_limits
         self.num_costs = len(cost_limits)
@@ -199,7 +196,7 @@ class SafeSAC(SAC):
         # spread), refreshed each cost-critic update. Empty for a scalar cost critic, which
         # has no distribution to describe.
         self._last_cost_critic_diag: dict[str, float] = {}
-        if hasattr(policy, 'num_costs') and policy.num_costs != self.num_costs:
+        if hasattr(policy, "num_costs") and policy.num_costs != self.num_costs:
             print(f"WARNING: Policy num_costs ({policy.num_costs}) doesn't match cost_limits ({self.num_costs})")
 
         self.kp, self.ki, self.kd = lagrangian_pid
@@ -222,9 +219,7 @@ class SafeSAC(SAC):
         self.pid_i = [self.lambdas[i] for i in range(self.num_costs)]
         self.delta_p = [0.0] * self.num_costs
         self.cost_ema = [0.0] * self.num_costs
-        self.cost_delay_queue: list[deque] = [
-            deque([0.0], maxlen=pid_d_delay) for _ in range(self.num_costs)
-        ]
+        self.cost_delay_queue: list[deque] = [deque([0.0], maxlen=pid_d_delay) for _ in range(self.num_costs)]
 
         print(f"Safe SAC initialized with {self.num_costs} cost constraints")
         print(f"PID gains: Kp={self.kp}, Ki={self.ki}, Kd={self.kd}")
@@ -244,7 +239,7 @@ class SafeSAC(SAC):
         self.cost_critic_updates_per_step = max(1, int(cost_critic_updates_per_step))
         self.cost_loss_scale_norm = bool(cost_loss_scale_norm)
         self.cost_loss_scale_momentum = float(cost_loss_scale_momentum)
-        self._cost_scale_ema: float | None = None   # running scale of the cost-critic targets
+        self._cost_scale_ema: float | None = None  # running scale of the cost-critic targets
 
         # -- Dueling cost critic. Inert unless `policy.is_dueling_cost_critic`; see
         # `_cost_baseline_actions` for why the actor identity is not a free choice.
@@ -455,8 +450,17 @@ class SafeSAC(SAC):
                 )
             losses.append(
                 self._one_cost_critic_update(
-                    batch, obs, critic_obs, actions, dones, next_obs, next_critic_obs,
-                    bootstrap, effective_n_steps, obs_normalizer, critic_obs_normalizer,
+                    batch,
+                    obs,
+                    critic_obs,
+                    actions,
+                    dones,
+                    next_obs,
+                    next_critic_obs,
+                    bootstrap,
+                    effective_n_steps,
+                    obs_normalizer,
+                    critic_obs_normalizer,
                 )
             )
         return {"cost_critic": sum(losses) / len(losses)}
@@ -507,16 +511,30 @@ class SafeSAC(SAC):
         # Forwarded as **extras so no existing algorithm's signature changes.
         src = cost_batch if self.hazard_fraction > 0.0 else batch
         window_keys = (
-            "cost_window_returns", "cost_window_next_obs", "cost_window_mask",
+            "cost_window_returns",
+            "cost_window_next_obs",
+            "cost_window_mask",
             # Diagnostic extras (present only with ReplayStorage(cost_window_extras=True)).
-            "cost_window_actions", "cost_window_obs", "cost_window_alive",
-            "cost_window_age", "cost_window_blp", "cost_window_version",
+            "cost_window_actions",
+            "cost_window_obs",
+            "cost_window_alive",
+            "cost_window_age",
+            "cost_window_blp",
+            "cost_window_version",
         )
         window = {k: src[k] for k in window_keys if k in src}
         return self._update_cost_critic(
-            obs, critic_obs, actions, costs, dones, next_obs, next_critic_obs,
-            bootstrap=bootstrap, effective_n_steps=effective_n_steps,
-            cost_is_weights=cost_is_weights, **window,
+            obs,
+            critic_obs,
+            actions,
+            costs,
+            dones,
+            next_obs,
+            next_critic_obs,
+            bootstrap=bootstrap,
+            effective_n_steps=effective_n_steps,
+            cost_is_weights=cost_is_weights,
+            **window,
         )
 
     def _update_cost_critic(
@@ -558,15 +576,30 @@ class SafeSAC(SAC):
         """
         if getattr(self.policy, "is_quantile_cost_critic", False):
             return self._update_cost_critic_quantile(
-                obs, critic_obs, actions, costs, dones, next_obs, next_critic_obs,
-                bootstrap=bootstrap, effective_n_steps=effective_n_steps,
-                cost_is_weights=cost_is_weights, **window_extras,
+                obs,
+                critic_obs,
+                actions,
+                costs,
+                dones,
+                next_obs,
+                next_critic_obs,
+                bootstrap=bootstrap,
+                effective_n_steps=effective_n_steps,
+                cost_is_weights=cost_is_weights,
+                **window_extras,
             )
 
         if getattr(self.policy, "is_distributional_cost_critic", False):
             return self._update_cost_critic_distributional(
-                obs, critic_obs, actions, costs, dones, next_obs, next_critic_obs,
-                bootstrap=bootstrap, effective_n_steps=effective_n_steps,
+                obs,
+                critic_obs,
+                actions,
+                costs,
+                dones,
+                next_obs,
+                next_critic_obs,
+                bootstrap=bootstrap,
+                effective_n_steps=effective_n_steps,
                 cost_is_weights=cost_is_weights,
             )
 
@@ -635,9 +668,7 @@ class SafeSAC(SAC):
             for target in self.policy.cost_critic_targets:
                 dist = target.get_dist(target(next_obs_norm, next_actions))
                 target_dists.append(
-                    target.project(
-                        next_dist=dist, rewards=costs, bootstrap=bootstrap_mask, discount=discount
-                    )
+                    target.project(next_dist=dist, rewards=costs, bootstrap=bootstrap_mask, discount=discount)
                 )
 
         obs_normalized = self.policy.critic_obs_normalizer(critic_obs)
@@ -693,7 +724,7 @@ class SafeSAC(SAC):
         """
         with torch.no_grad():
             batch = float(target_theta.std().item())
-        if not (batch == batch) or batch in (float('inf'), float('-inf')) or batch <= 0.0:
+        if not (batch == batch) or batch in (float("inf"), float("-inf")) or batch <= 0.0:
             return max(self._cost_scale_ema or 1.0, 1e-3)
         m = self.cost_loss_scale_momentum
         self._cost_scale_ema = batch if self._cost_scale_ema is None else m * self._cost_scale_ema + (1 - m) * batch
@@ -819,8 +850,7 @@ class SafeSAC(SAC):
                 # (clipped fraction drops to ~0.15 at s = sigma ~ 4.5-5.1).
                 #
                 # Raising kappa does NOT do this: it shrinks |u|/kappa but divides the slope
-                # by kappa, cancelling. Tested -- kappa=5 made cost 16.2 -> 28.4. See
-                # codex/qr-dmpo-math.md 1.3.
+                # by kappa, cancelling. Tested -- kappa=5 made cost 16.2 -> 28.4.
                 #
                 # The loss is multiplied back by s so its magnitude (and the effective
                 # learning rate) is unchanged; the ONLY thing this alters is the relative
@@ -932,7 +962,7 @@ class SafeSAC(SAC):
         """Mean action std from the stochastic actor's log_std head (rough estimate
         from a zero observation; 1.0 when the actor has no log_std head)."""
         with torch.no_grad():
-            if hasattr(self.policy, 'actor') and hasattr(self.policy.actor, 'log_std_head'):
+            if hasattr(self.policy, "actor") and hasattr(self.policy.actor, "log_std_head"):
                 dummy_obs = torch.zeros(1, self.policy.actor.backbone[0].in_features, device=self.device)
                 _, log_std = self.policy.actor(dummy_obs)
                 return log_std.exp().mean().item()

@@ -1,7 +1,7 @@
 """Per-joint action bounds for bounded-output actors.
 
 Every tanh-squashed actor in safe_rl (``StochasticActor`` for SAC, ``DeterministicActor``
-for FastTD3, the REPPO ``StochasticActorCriticBase`` and the DIME diffusion actor) maps its
+for FastTD3 and the REPPO ``StochasticActorCriticBase``) maps its
 unit output onto the same affine box::
 
     a = b + c * tanh(u),   b = (high + low) / 2,   c = (high - low) / 2
@@ -25,11 +25,10 @@ Config spellings (at most one may be given; ``action_scale`` is the legacy REPPO
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any
-
 import torch
 import torch.nn as nn
+from collections.abc import Sequence
+from typing import Any
 
 BOUND_KEYS: tuple[str, ...] = ("action_bounds", "action_low", "action_high", "action_scale")
 _BUFFER_NAMES: tuple[str, ...] = ("action_b", "action_c", "neg_log_action_scale")
@@ -89,7 +88,9 @@ def resolve_action_bounds(
         return torch.zeros(num_actions), torch.ones(num_actions), False
 
     if (high <= low).any():
-        raise ValueError(f"action_high must exceed action_low on every joint; got low={low.tolist()} high={high.tolist()}.")
+        raise ValueError(
+            f"action_high must exceed action_low on every joint; got low={low.tolist()} high={high.tolist()}."
+        )
     b = 0.5 * (high + low)
     c = 0.5 * (high - low)
     scaled = bool((b != 0.0).any() or (c != 1.0).any())

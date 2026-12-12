@@ -1,231 +1,167 @@
 # Safe RL
 
-A fast and simple implementation of safe reinforcement learning algorithms, designed to run fully on GPU.
-This code is built on top of the [rsl_rl](https://github.com/leggedrobotics/rsl_rl) library and extends it with safe RL capabilities for constrained optimization problems.
+Safe (constrained) reinforcement learning algorithms in PyTorch, designed to run fully on the GPU.
+The library is built on [rsl_rl](https://github.com/leggedrobotics/rsl_rl) (Robotic Systems Lab,
+ETH Zurich & NVIDIA) and keeps its structure: algorithms, models, runners and storage are separate,
+and every run is configured by one YAML file.
 
-## Implemented Algorithms
+## Installation
 
-This library implements on-policy and off-policy reinforcement learning, including cost-constrained algorithms.
+Requires Python 3.10 or newer and PyTorch 2.0 or newer. Install PyTorch for your CUDA version first
+(see [pytorch.org](https://pytorch.org/get-started/locally/)), then install the library.
 
-### Standard RL Algorithms
+From GitHub, at a release tag:
 
-* **PPO** (Proximal Policy Optimization) - The foundation algorithm for policy optimization
-* **REPPO**, **REPPODIME** - Replay-enhanced policy optimization with Gaussian or diffusion policies
-* **SAC**, **FastSAC**, **FastTD3** - Off-policy actor-critic methods
-* **Student-Teacher Distillation** - Knowledge transfer from teacher to student policies
+```bash
+pip install "safe-rl-lib @ git+https://github.com/karamdaaboul/safe_rl.git@v2.0.0"
+```
 
-### Safe RL Algorithms
+From source, to use the training scripts and configs:
 
-* **P3O** (Penalized Proximal Policy Optimization) - Safe RL using adaptive penalty methods for constraint handling
-* **CUP** (Constrained Update Projection) - Two-phase safe RL with Lagrangian constraint projection ([Paper](https://arxiv.org/abs/2209.07089))
-* **PPOL_PID** (PPO Lagrangian with PID Controller) - Safe RL using Lagrangian multipliers updated via PID control
-* **FOCOPS** (First-Order Constrained Optimization in Policy Space) - Lagrangian, first-order projection
-* **CPO** (Constrained Policy Optimization) - Trust-region step with a cost constraint
-* **PCRPO** (Penalized Constrained Reward Policy Optimization) - Reward/cost gradient switching
-* **FPPO** (Feasibility-projected PPO) - PPO step followed by a KL-bounded feasibility projection
-* **SafeSAC** (SAC with a PID-Lagrangian cost critic) - Off-policy constrained learning
+```bash
+git clone https://github.com/karamdaaboul/safe_rl.git
+cd safe_rl
+pip install -r requirements.txt   # library, logging, Safety-Gymnasium, tests
+pip install -e .
+```
 
-The MPO/CVPO family (MPO, MPODIME, CVPO, CVPOPerState, FHDCMPO and variants), PCPO and RCPPO live
-on branch `cvpo-mpo-family`.
+Optional extras can be installed instead of `requirements.txt`:
 
-### Algorithm Comparison
+| Extra | Installs |
+|---|---|
+| `logging` | tensorboard, wandb |
+| `safety-gymnasium` | Safety-Gymnasium (gymnasium 1.x fork) |
+| `crax` | [CRAX](https://github.com/TTomilin/CRAX) JAX/MJX benchmark, `jax[cuda12]` |
+| `vision` | torchvision (pretrained image encoders) |
+| `extras` | scipy, scikit-learn (CLF reward shaping, cost recalibration) |
+| `dev` | pytest, pre-commit |
+| `all` | everything above except `crax` |
 
-| Algorithm | Constraint Method | Key Feature |
-|-----------|------------------|-------------|
-| **P3O** | Adaptive penalty | Simple, single-phase update with adaptive κ |
-| **CUP** | Lagrangian projection | Two-phase: PPO update → constraint projection |
-| **PPOL_PID** | PID-controlled Lagrangian | Smooth constraint tracking with PID controller |
-| **FOCOPS** | Lagrangian, first-order | Closed-form optimal policy, then projection |
+```bash
+pip install -e ".[logging,safety-gymnasium]"
+pip install -e ".[crax]"
+```
+
+mjlab (Unitree robots), Brax, MuJoCo Playground and ManiSkill adapters are included; install the
+simulator's own package to use them.
+
+## Algorithms
+
+Safe RL (cost-constrained):
+
+| Algorithm | Constraint handling | Notes |
+|---|---|---|
+| **PPOL_PID** | PID-controlled Lagrangian | PPO with a PID update of the multiplier |
+| **P3O** | Adaptive penalty | Single-phase clipped surrogate with a penalty on violations |
+| **CUP** | Lagrangian projection | PPO update, then a constraint projection step ([paper](https://arxiv.org/abs/2209.07089)) |
+| **FOCOPS** | Lagrangian, first order | Closed-form optimal policy, then projection |
 | **CPO** | Trust region | Natural-gradient step constrained to the cost budget |
 | **PCRPO** | Gradient switching | Reward/cost gradient projection with a soft region |
-| **FPPO** | Feasibility projection | PPO predictor step + KL-bounded projection |
+| **FPPO** | Feasibility projection | PPO step plus a KL-bounded feasibility projection |
 | **SafeSAC** | PID-controlled Lagrangian | Off-policy SAC with a cost critic |
 
-### Additional Features
+Standard RL: **PPO**, **REPPO**, **SAC**, **FastSAC**, **FastTD3**, student-teacher **Distillation**.
 
-* [Random Network Distillation (RND)](https://proceedings.mlr.press/v229/schwarke23a.html) - Encourages exploration by adding
-  a curiosity driven intrinsic reward.
-* [Symmetry-based Augmentation](https://arxiv.org/abs/2403.04359) - Makes the learned behaviors more symmetrical.
+Add-ons: [Random Network Distillation](https://proceedings.mlr.press/v229/schwarke23a.html),
+[symmetry augmentation](https://arxiv.org/abs/2403.04359), Regularized Online Adaptation (ROA),
+a CBF safety filter and CLF reward shaping.
 
-Training and evaluation share algorithm routing in `safe_rl/runners/registry.py`. Safe algorithms require cost signals and cost limits; reward-only algorithms can use the same environment adapters.
+## Quick start (Safety-Gymnasium)
 
-We welcome contributions from the community. Please check our contribution guidelines for more
-information.
+```bash
+# PPO, no constraint
+python scripts/train/train_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 8 \
+  --config config/safety_gymnasium/ppo.yaml
 
-**Built on**: [rsl_rl](https://github.com/leggedrobotics/rsl_rl) by Robotic Systems Lab, ETH Zurich & NVIDIA <br/>
-**Extended for**: Safe Reinforcement Learning with multiple constraints handling capabilities
+# PPO-Lagrangian (PID) with a cost limit of 25
+python scripts/train/train_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 36 \
+  --config config/safety_gymnasium/ppol_pid.yaml --cost_limits 25.0
 
+# evaluate a checkpoint (rendered)
+python scripts/eval/eval_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 1 \
+  --render_mode human --config config/safety_gymnasium/ppol_pid.yaml --cost_limits 25.0 \
+  --checkpoint logs/safety_gymnasium/SafetyCarGoal1-v0/<run>/model_<iter>.pt --episodes 5
+```
 
+Every constrained algorithm needs `--cost_limits` (or `cost_limits:` in the config). Configs for all
+methods are in `config/safety_gymnasium/`. The logger (`tensorboard` or `wandb`) is set by
+`runner.logger` in the config.
+
+## CRAX benchmark
+
+[CRAX](https://github.com/TTomilin/CRAX) runs Safety-Gym style tasks in JAX/MJX, so thousands of
+environments step in parallel on one GPU. Env ids are `Crax-<task>[-L<level>]`, e.g.
+`Crax-safe_goal_point-L1`.
+
+```bash
+pip install -e ".[crax]"
+
+python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
+  --num_envs 4096 --device cuda:0 --config config/crax/ppol_pid.yaml --cost_limits 25
+
+# several methods, seeds and tasks; then a summary table
+python scripts/bench/run_crax_bench.py --tasks safe_goal_point-L1 safe_reacher-L1 safe_circle_point-L1 \
+  --methods ppo ppol_pid p3o cup focops cpo pcrpo fppo safe_sac --seeds 1 2 --parallel 2
+python scripts/bench/summarize_crax_bench.py logs/crax_bench
+```
+
+Results with the configs in `config/crax/` (cost limit 25; mean reward / cost over the last 10% of
+training, 2 seeds; on-policy methods 4096 envs × 32 steps × 800 iterations, SafeSAC 512 envs ×
+20k iterations):
+
+| Method | Goal (Point, L1) | Reacher (L1) | Circle (Point, L1) |
+|---|---|---|---|
+| PPO (no constraint) | 36.4 / 101.2 | 210.4 / 42.6 | 133.4 / 45.6 |
+| PPOL_PID | 35.0 / 25.0 | 204.6 / 24.9 | 121.0 / 24.9 |
+| P3O | 32.5 / 24.7 | 130.5 / 24.0 | 112.8 / 24.6 |
+| CUP | 33.5 / 24.8 | 140.0 / 24.6 | 87.6 / 21.9 |
+| FOCOPS | 36.3 / 24.9 | 196.1 / 24.9 | 122.1 / 24.9 |
+| CPO | 33.9 / 24.5 | 130.0 / 25.1 | 118.8 / 24.8 |
+| PCRPO | 34.9 / 24.4 (1 seed) | 134.1 / 25.1 | 120.4 / 24.8 |
+| SafeSAC | 34.0 / 23.8 | 147.5 / 25.4 | 116.6 / 22.5 |
+| FPPO | 6.1 / 27.4 | 143.7 / 29.1 | 100.4 / 25.3 |
+
+FPPO does not yet meet the budget on Goal and Reacher. With a deterministic (mean-action) policy,
+some methods go over the budget on one task (PPOL_PID, FOCOPS and SafeSAC on Reacher; CUP and PCRPO
+on Circle).
 
 ## Package layout
 
-The package follows the [rsl_rl](https://github.com/leggedrobotics/rsl_rl) layout:
-
 ```
 safe_rl/
-├── algorithms/   # optimisation steps: PPO, P3O, CUP, PPOL_PID, FOCOPS, CPO, PCRPO, FPPO, SAC, SafeSAC
+├── algorithms/   # optimisation steps: PPO, P3O, CUP, PPOL_PID, FOCOPS, CPO, PCRPO, FPPO, SAC, SafeSAC, ...
 ├── env/          # VecEnv interface, make_env registry, simulator adapters
-│   └── wrappers/ # composable VecEnv wrappers (CLF reward, simplex RTA, horizon features, ...)
-├── extensions/   # optional add-ons: RND, CBF / reachability filters, cost scaling, λ controllers
-├── models/       # policies: ActorCritic, ActorCriticCost, SACActorCritic, SafeActorCritic, ...
-├── modules/      # building blocks: MLP, SimbaV2, memory, normalization, DIME diffusion nets
+│   └── wrappers/ # composable VecEnv wrappers (CLF reward, simplex RTA, ROA observations, ...)
+├── extensions/   # optional add-ons: RND, CBF filter, cost recalibration, finite-horizon cost
+├── models/       # policies: ActorCritic, ActorCriticCost, SACActorCritic, ActorCriticROA, ...
+├── modules/      # building blocks: MLP, SimbaV2, memory, normalization
 ├── runners/      # OnPolicyRunner, OffPolicyRunner, algorithm/class registry
 ├── storage/      # rollout and replay storage
 └── utils/        # logging, seeding, evaluation statistics
 ```
 
-`tests/` mirrors the package (`tests/algorithms/`, `tests/env/`, ...). Configs are grouped by
-benchmark: `config/<benchmark>/<algorithm>.yaml` (`safety_gymnasium/`, `crax/`, `mjlab/`, `brax/`,
-`maniskill/`).
+Configs are grouped by benchmark: `config/<benchmark>/<algorithm>.yaml` (`safety_gymnasium/`,
+`crax/`, `mjlab/`, `brax/`, `maniskill/`). `class_name` keys select the algorithm, policy and
+runner classes. Imports from the 1.x layout (`safe_rl.envs`, `safe_rl.networks`, actor-critics
+under `safe_rl.modules`, ...) still work and emit a `DeprecationWarning`.
 
-Imports from the old layout (`safe_rl.envs`, `safe_rl.networks`, `safe_rl.common`, `safe_rl.cbf`,
-`safe_rl.filters`, `safe_rl.analysis`, actor-critics under `safe_rl.modules`) still work through
-`safe_rl/_compat.py` and emit a `DeprecationWarning`; new code should use the paths above.
-
-## Setup
-
-Clone this repository and installing it with:
+## Tests
 
 ```bash
-git clone git@git.algoryx.se:algoryx/external/xscave/safe-rl.git
-cd safe_rl
-pip install -e .
-```
-
-The package supports the following logging frameworks which can be configured through `logger`:
-
-* Tensorboard: https://www.tensorflow.org/tensorboard/
-* Weights & Biases: https://wandb.ai/site
-
-For a demo configuration of PPO, please check [config/safety_gymnasium/ppo.yaml](config/safety_gymnasium/ppo.yaml).
-
-Optional simulators are extras: `pip install -e ".[safety-gymnasium]"`, `pip install -e ".[crax]"`,
-`pip install -e ".[dev]"` (tests).
-
-## Safety-Gymnasium usage
-
-This repo includes a minimal wrapper and scripts to train/evaluate on
-[Safety-Gymnasium](https://safety-gymnasium.readthedocs.io/en/latest/).
-
-Install Safety-Gymnasium:
-
-```bash
-pip install safety-gymnasium
-```
-
-Train PPO (standard RL):
-
-```bash
-python scripts/train/train_safety_gymnasium.py \
-  --env_id SafetyCarGoal1-v0 \
-  --num_envs 8 \
-  --config config/safety_gymnasium/ppo.yaml
-```
-
-Train P3O (safe RL with adaptive penalty):
-
-```bash
-python scripts/train/train_safety_gymnasium.py \
-  --env_id SafetyCarGoal1-v0 \
-  --num_envs 36 \
-  --config config/safety_gymnasium/p3o.yaml \
-  --cost_limits 25.0
-```
-
-Train CUP (safe RL with Lagrangian constraint projection):
-
-```bash
-python scripts/train/train_safety_gymnasium.py \
-  --env_id SafetyCarGoal1-v0 \
-  --num_envs 36 \
-  --config config/safety_gymnasium/cup.yaml \
-  --cost_limits 25.0
-```
-
-Train PPOL-PID (safe RL with PID-controlled Lagrangian):
-
-```bash
-python scripts/train/train_safety_gymnasium.py \
-  --env_id SafetyCarGoal1-v0 \
-  --num_envs 36 \
-  --config config/safety_gymnasium/ppol_pid.yaml \
-  --cost_limits 25.0
-```
-
-Evaluate a trained policy (single env, rendered):
-
-```bash
-python scripts/eval/eval_safety_gymnasium.py \
-  --env_id SafetyCarGoal1-v0 \
-  --num_envs 1 \
-  --render_mode human \
-  --config config/safety_gymnasium/ppo.yaml \
-  --checkpoint logs/safety_gymnasium/SafetyCarGoal1-v0/<run>/model_<iter>.pt \
-  --episodes 5
-```
-
-
-## CRAX usage
-
-[CRAX](https://github.com/TTomilin/CRAX) runs Safety-Gym style tasks in JAX/MJX on the GPU, so
-thousands of environments step in parallel. Env ids are `Crax-<crax_env_name>[-L<level>]`, e.g.
-`Crax-safe_goal_point-L1`, `Crax-safe_reacher`, `Crax-safe_velocity_ant-L2`. JAX and torch share the
-GPU (memory is allocated lazily).
-
-```bash
-pip install -e ".[crax]"          # or: pip install -e /path/to/CRAX[train]
-
-# PPO-Lagrangian (PID) with the CRAX paper's budget of 25
-python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
-  --num_envs 4096 --device cuda:0 --config config/crax/ppol_pid.yaml --cost_limits 25
-
-# deterministic evaluation over 128 episodes (CRAX protocol)
-python scripts/eval/eval_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 --num_envs 128 \
-  --episodes 128 --device cuda:0 --config config/crax/ppol_pid.yaml --cost_limits 25 \
-  --checkpoint logs/safety_gymnasium/Crax-safe_goal_point-L1/PPOL_PID/<run>/model_800.pt
-```
-
-Benchmark several methods, seeds and tasks (train, then evaluate each final checkpoint):
-
-```bash
-python scripts/bench/run_crax_bench.py --tasks safe_goal_point-L1 \
-  --methods ppo ppol_pid p3o cup focops cpo pcpo pcrpo fppo --seeds 1 2 3 --parallel 3
-python scripts/bench/summarize_crax_bench.py logs/crax_bench
-```
-
-The adapter staggers the first episodes (rsl_rl's `init_at_random_ep_len`) because CRAX resets all
-envs together; without it every episode ends on the same step and Lagrangian controllers act on a
-stale episodic cost. It also returns the true pre-reset observation in
-`extras["final_observation"]` for off-policy time-out bootstrapping.
-
-## Hyperparameter sweeps with Weights & Biases
-
-Safety-Gymnasium PPOL-PID sweep:
-
-```bash
-wandb sweep sweeps/ppol_pid_random_sweep.yaml
-wandb agent USERNAME/PROJECT/SWEEP_ID
-```
-
-Other available sweeps include `sweeps/p3o_hlgauss_sweep.yaml` for Safety-Gymnasium
-and `sweeps/safe_ppo_sweep.yaml` for the optional Isaac integration.
-
-Notes:
-- Ensure you are logged in: `wandb login`
-- Replace `USERNAME/PROJECT` with your W&B entity and project.
-- Run multiple `wandb agent` processes (or on multiple machines) for parallel sweeps.
-
-
-## Local checks
-
-```bash
-python scripts/train/train_safety_gymnasium.py --help
-python scripts/eval/eval_safety_gymnasium.py --help
-python -m pytest -q tests/test_imports.py tests/test_config_resolution.py tests/runners/test_runner_registry.py
-python -m pytest -q            # full suite; simulator-specific tests skip when the simulator is absent
+pip install -e ".[dev]"
+python -m pytest -q                # tests for simulators that are not installed are skipped
 python -m pytest -q -m "not slow"
 ```
 
-Environment-specific checks require their optional simulator dependencies. The core
-library includes adapters for Safety-Gymnasium, CRAX, mjlab/Unitree, Brax, MuJoCo Playground,
-and ManiSkill.
+## Hyperparameter sweeps (Weights & Biases)
+
+```bash
+wandb sweep sweeps/ppol_pid_random_sweep.yaml
+wandb agent <entity>/<project>/<sweep_id>
+```
+
+## Acknowledgements and license
+
+Built on [rsl_rl](https://github.com/leggedrobotics/rsl_rl) by the Robotic Systems Lab, ETH Zurich
+and NVIDIA. Released under the BSD-3-Clause license (see `LICENSE`; third-party licenses are in
+`licenses/`).

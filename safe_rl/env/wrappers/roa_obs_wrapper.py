@@ -13,9 +13,8 @@ policies, so a baseline on the same task never sees ``priv``.
 
 from __future__ import annotations
 
-from typing import Any
-
 import torch
+from typing import Any
 
 from safe_rl.env.vec_env import VecEnv
 

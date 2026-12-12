@@ -3,12 +3,12 @@ from __future__ import annotations
 import os
 import statistics
 import time
+import torch
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, Any
 
-import torch
-
 import safe_rl
+
 from .utils import store_code_state
 
 if TYPE_CHECKING:

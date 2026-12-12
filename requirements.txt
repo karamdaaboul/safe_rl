@@ -1,0 +1,34 @@
+# Requirements for running the training/evaluation scripts in this repository.
+#
+#   pip install -r requirements.txt
+#   pip install -e .
+#
+# `pip install -e ".[all]"` installs the same set from pyproject.toml.
+
+# Core library
+torch>=2.0
+numpy>=1.21
+PyYAML>=5.4
+GitPython>=3.1
+onnx
+
+# Logging (tensorboard or Weights & Biases, chosen by `logger:` in the config)
+tensorboard
+wandb
+
+# Safety-Gymnasium tasks (fork with gymnasium>=1.1 support)
+gymnasium>=1.1.1,<1.4
+safety-gymnasium @ git+https://github.com/karamdaaboul/safety-gymnasium.git@b933455fdfb0a881cdb6662d60f616bdee917fd9
+
+# Optional add-ons: CLF reward shaping, cost recalibration, vision encoders
+scipy
+scikit-learn
+torchvision
+
+# Tests
+pytest
+
+# Optional simulators (install when needed):
+#   CRAX (JAX/MJX, GPU):        pip install -e ".[crax]"
+#   mjlab / Unitree:            pip install mjlab
+#   Brax, MuJoCo Playground, ManiSkill: install the simulator's own package

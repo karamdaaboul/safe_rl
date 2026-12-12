@@ -11,8 +11,9 @@ silently corrupt the comparison against the paper's DMC numbers rather than cras
   key's presence as "privileged observations exist".
 """
 
-import pytest
 import torch
+
+import pytest
 
 pytest.importorskip("mujoco_playground")
 
@@ -95,9 +96,7 @@ def test_eval_twin_is_separate_and_optional():
     plain = make_env(env_id=TASK, num_envs=N, device="cpu", seed=0, episode_length=EPISODE_LENGTH)
     assert plain.eval_env is None, "no twin unless num_eval_envs is set"
 
-    with_twin = make_env(
-        env_id=TASK, num_envs=N, device="cpu", seed=0, episode_length=EPISODE_LENGTH, num_eval_envs=2
-    )
+    with_twin = make_env(env_id=TASK, num_envs=N, device="cpu", seed=0, episode_length=EPISODE_LENGTH, num_eval_envs=2)
     twin = with_twin.eval_env
     assert twin is not None and twin.num_envs == 2
     assert twin is with_twin.eval_env, "the twin must be built once and cached"

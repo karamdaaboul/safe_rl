@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import math
+import torch
 
 import pytest
-import torch
 
 from safe_rl.algorithms.reppo import REPPO
 from safe_rl.models import REPPOActorCritic
@@ -92,7 +92,7 @@ def test_privileged_critic_obs_is_separate_from_actor_obs():
     dimension and its own normalizer, distinct from the actor's."""
     policy = REPPOActorCritic(
         num_actor_obs=OBS_DIM,
-        num_critic_obs=OBS_DIM + 3,          # privileged obs is wider
+        num_critic_obs=OBS_DIM + 3,  # privileged obs is wider
         num_actions=ACT_DIM,
         actor_type="gaussian",
         critic_type="standard",
@@ -113,8 +113,13 @@ def test_min_std_floor_and_state_dependent_sigma():
     policy = _make_policy(
         actor_type="stochastic",
         min_std=0.05,
-        actor_kwargs={"hidden_dims": [16], "activation": "elu", "log_std_squash": "tanh",
-                      "log_std_min": -3.0, "log_std_max": 0.7},
+        actor_kwargs={
+            "hidden_dims": [16],
+            "activation": "elu",
+            "log_std_squash": "tanh",
+            "log_std_min": -3.0,
+            "log_std_max": 0.7,
+        },
     )
     obs = torch.randn(N_ENVS, OBS_DIM)
     dist = policy._build_distribution(obs)
@@ -137,8 +142,9 @@ def test_reward_scale_scales_targets_linearly():
     obs = torch.randn(N_ENVS, OBS_DIM)
     alg.act(obs, obs)
     rewards = torch.ones(N_ENVS, 1) * 0.5
-    alg.process_env_step(rewards, torch.zeros(N_ENVS, 1), {"time_outs": torch.zeros(N_ENVS)},
-                         next_obs=obs, next_critic_obs=obs)
+    alg.process_env_step(
+        rewards, torch.zeros(N_ENVS, 1), {"time_outs": torch.zeros(N_ENVS)}, next_obs=obs, next_critic_obs=obs
+    )
     torch.testing.assert_close(alg.storage.rewards[0], rewards * 10.0)
 
 
@@ -149,8 +155,12 @@ def test_sigmoid_std_bounded_below_one():
         actor_type="stochastic",
         min_std=0.0,
         squash="tanh",
-        actor_kwargs={"network_type": "simba", "network_kwargs": {"hidden_dim": 16, "num_blocks": 1},
-                      "log_std_squash": "sigmoid", "init_noise_std": 0.5},
+        actor_kwargs={
+            "network_type": "simba",
+            "network_kwargs": {"hidden_dim": 16, "num_blocks": 1},
+            "log_std_squash": "sigmoid",
+            "init_noise_std": 0.5,
+        },
     )
     obs = torch.randn(64, OBS_DIM)
     dist = policy._build_distribution(obs)
@@ -180,13 +190,23 @@ def test_kl_dual_decays_to_zero_under_slack():
     Adam steps per iteration), not a flaw in the formulation.
     """
     torch.manual_seed(0)
-    alg = _make_alg(_make_policy(), desired_kl=10.0,  # huge slack: KL will never bind
-                    alpha_lr=0.5, num_learning_epochs=4, num_mini_batches=1)
+    alg = _make_alg(
+        _make_policy(),
+        desired_kl=10.0,  # huge slack: KL will never bind
+        alpha_lr=0.5,
+        num_learning_epochs=4,
+        num_mini_batches=1,
+    )
     before = alg.alpha_kl.item()
     obs = torch.randn(N_ENVS, OBS_DIM)
     alg.act(obs, obs)
-    alg.process_env_step(torch.randn(N_ENVS, 1), torch.zeros(N_ENVS, 1),
-                         {"time_outs": torch.zeros(N_ENVS)}, next_obs=obs, next_critic_obs=obs)
+    alg.process_env_step(
+        torch.randn(N_ENVS, 1),
+        torch.zeros(N_ENVS, 1),
+        {"time_outs": torch.zeros(N_ENVS)},
+        next_obs=obs,
+        next_critic_obs=obs,
+    )
     alg.compute_returns(obs)
     alg.update()
     assert alg.alpha_kl.item() < before, "slack constraint must push the multiplier down"
@@ -201,8 +221,13 @@ def test_tanh_squash_bounded_actions_and_mc_kl():
         actor_type="stochastic",
         min_std=0.1,
         squash="tanh",
-        actor_kwargs={"hidden_dims": [16], "activation": "elu",
-                      "log_std_squash": "clamp", "log_std_min": -5.0, "log_std_max": 2.0},
+        actor_kwargs={
+            "hidden_dims": [16],
+            "activation": "elu",
+            "log_std_squash": "clamp",
+            "log_std_min": -5.0,
+            "log_std_max": 2.0,
+        },
     )
     obs = torch.randn(N_ENVS, OBS_DIM)
     a = policy.act(obs)
@@ -235,8 +260,13 @@ def test_kl_clip_mode_validation_and_gate():
     # smoke the gated actor-update path end-to-end
     obs = torch.randn(N_ENVS, OBS_DIM)
     alg.act(obs, obs)
-    alg.process_env_step(torch.randn(N_ENVS, 1), torch.zeros(N_ENVS, 1),
-                         {"time_outs": torch.zeros(N_ENVS)}, next_obs=obs, next_critic_obs=obs)
+    alg.process_env_step(
+        torch.randn(N_ENVS, 1),
+        torch.zeros(N_ENVS, 1),
+        {"time_outs": torch.zeros(N_ENVS)},
+        next_obs=obs,
+        next_critic_obs=obs,
+    )
     alg.compute_returns(obs)
     metrics = alg.update()
     assert metrics["kl"] == metrics["kl"]  # not NaN
@@ -250,8 +280,9 @@ def test_reward_normalization_scales_adaptively():
     obs = torch.randn(N_ENVS, OBS_DIM)
     alg.act(obs, obs)
     rewards = torch.full((N_ENVS, 1), 4.0)
-    alg.process_env_step(rewards, torch.zeros(N_ENVS, 1), {"time_outs": torch.zeros(N_ENVS)},
-                         next_obs=obs, next_critic_obs=obs)
+    alg.process_env_step(
+        rewards, torch.zeros(N_ENVS, 1), {"time_outs": torch.zeros(N_ENVS)}, next_obs=obs, next_critic_obs=obs
+    )
     stored = alg.storage.rewards[0]
     assert torch.isfinite(stored).all()
     assert not torch.allclose(stored, rewards)  # scaled, not raw
@@ -264,8 +295,15 @@ def test_zero_init_prior_starts_at_zero_value():
     from safe_rl.models.critic import DistributionalCritic
 
     torch.manual_seed(0)
-    kwargs = dict(num_obs=OBS_DIM, num_actions=ACT_DIM, num_atoms=151, v_min=-20.0, v_max=100.0,
-                  network_type="simba", network_kwargs={"hidden_dim": 16, "num_blocks": 1})
+    kwargs = dict(
+        num_obs=OBS_DIM,
+        num_actions=ACT_DIM,
+        num_atoms=151,
+        v_min=-20.0,
+        v_max=100.0,
+        network_type="simba",
+        network_kwargs={"hidden_dim": 16, "num_blocks": 1},
+    )
     plain = DistributionalCritic(**kwargs)
     primed = DistributionalCritic(**kwargs, zero_init_prior=True)
     obs, act = torch.randn(8, OBS_DIM), torch.randn(8, ACT_DIM)
@@ -293,8 +331,11 @@ def test_stored_obs_are_normalized_so_kl_starts_at_zero():
         obs = torch.randn(N_ENVS, OBS_DIM) * (step + 1) + 10.0 * step
         alg.act(obs, obs)
         alg.process_env_step(
-            torch.randn(N_ENVS, 1), torch.zeros(N_ENVS, 1),
-            {"time_outs": torch.zeros(N_ENVS)}, next_obs=obs, next_critic_obs=obs,
+            torch.randn(N_ENVS, 1),
+            torch.zeros(N_ENVS, 1),
+            {"time_outs": torch.zeros(N_ENVS)},
+            next_obs=obs,
+            next_critic_obs=obs,
         )
 
     # The policy has NOT been updated, so re-evaluating it on the stored observations
@@ -317,8 +358,10 @@ def test_reppo_normalizer_matches_reference_eps_placement():
     x = torch.randn(4096, 1) * 0.01 + 3.0  # near-constant channel, std 0.01
     ref = EmpiricalNormalization(1, eps_mode="add_var")
     legacy = EmpiricalNormalization(1, eps_mode="add_std")
-    ref.update(x); legacy.update(x)
-    ref.eval(); legacy.eval()
+    ref.update(x)
+    legacy.update(x)
+    ref.eval()
+    legacy.eval()
     probe = torch.tensor([[3.05]])  # +5 sigma excursion
     out_ref = ref(probe).item()
     out_legacy = legacy(probe).item()
@@ -335,15 +378,21 @@ def test_aux_predictor_head_is_applied_only_on_the_online_side():
     from safe_rl.models.critic import DistributionalCritic
 
     torch.manual_seed(0)
-    kwargs = dict(num_obs=OBS_DIM, num_actions=ACT_DIM, num_atoms=21, v_min=-5.0, v_max=5.0,
-                  network_type="simba", network_kwargs={"hidden_dim": 16, "num_blocks": 1})
+    kwargs = dict(
+        num_obs=OBS_DIM,
+        num_actions=ACT_DIM,
+        num_atoms=21,
+        v_min=-5.0,
+        v_max=5.0,
+        network_type="simba",
+        network_kwargs={"hidden_dim": 16, "num_blocks": 1},
+    )
     plain = DistributionalCritic(**kwargs)
     with_head = DistributionalCritic(**kwargs, aux_predictor=True)
     obs, act = torch.randn(8, OBS_DIM), torch.randn(8, ACT_DIM)
 
     assert plain.aux_predictor is None
-    torch.testing.assert_close(plain.predict_features(plain.features(obs, act)),
-                               plain.features(obs, act))
+    torch.testing.assert_close(plain.predict_features(plain.features(obs, act)), plain.features(obs, act))
     feats = with_head.features(obs, act)
     assert not torch.allclose(with_head.predict_features(feats), feats)
 
@@ -358,14 +407,25 @@ def test_simba_actor_and_aux_loss_update():
         actor_type="stochastic",
         critic_type="distributional",
         min_std=0.05,
-        actor_kwargs={"network_type": "simba", "network_kwargs": {"hidden_dim": 16, "num_blocks": 1},
-                      "log_std_squash": "tanh", "log_std_min": -3.0, "log_std_max": 0.7},
-        critic_kwargs={"num_atoms": 21, "v_min": -5.0, "v_max": 5.0,
-                       "network_type": "simba", "network_kwargs": {"hidden_dim": 16, "num_blocks": 1}},
+        actor_kwargs={
+            "network_type": "simba",
+            "network_kwargs": {"hidden_dim": 16, "num_blocks": 1},
+            "log_std_squash": "tanh",
+            "log_std_min": -3.0,
+            "log_std_max": 0.7,
+        },
+        critic_kwargs={
+            "num_atoms": 21,
+            "v_min": -5.0,
+            "v_max": 5.0,
+            "network_type": "simba",
+            "network_kwargs": {"hidden_dim": 16, "num_blocks": 1},
+        },
     )
     alg = _make_alg(policy, aux_loss_mult=1.0)
-    next_obs, _ = _rollout_one_step(alg, time_outs=torch.tensor([1.0, 0.0, 0.0, 0.0]),
-                                    dones=torch.tensor([[1.0], [0.0], [0.0], [0.0]]))
+    next_obs, _ = _rollout_one_step(
+        alg, time_outs=torch.tensor([1.0, 0.0, 0.0, 0.0]), dones=torch.tensor([[1.0], [0.0], [0.0], [0.0]])
+    )
     alg.compute_returns(next_obs)
     assert alg._aux_targets is not None and alg._aux_targets.shape == (N_ENVS, 16)
     metrics = alg.update()
@@ -480,8 +540,12 @@ def test_action_scale_widens_squashed_range_and_shifts_entropy_target():
     """
     scale = 3.0
     torch.manual_seed(0)
-    policy = _make_policy(actor_type="stochastic", squash="tanh", action_scale=scale,
-                          actor_kwargs={"hidden_dims": [16], "activation": "elu"})
+    policy = _make_policy(
+        actor_type="stochastic",
+        squash="tanh",
+        action_scale=scale,
+        actor_kwargs={"hidden_dims": [16], "activation": "elu"},
+    )
     alg = _make_alg(policy, target_entropy=-0.5)
 
     obs = torch.randn(128, OBS_DIM)
@@ -497,8 +561,9 @@ def test_action_scale_widens_squashed_range_and_shifts_entropy_target():
 
     # scale 1 must be bit-identical to the historical behaviour
     torch.manual_seed(0)
-    plain = _make_policy(actor_type="stochastic", squash="tanh",
-                         actor_kwargs={"hidden_dims": [16], "activation": "elu"})
+    plain = _make_policy(
+        actor_type="stochastic", squash="tanh", actor_kwargs={"hidden_dims": [16], "activation": "elu"}
+    )
     plain_alg = _make_alg(plain, target_entropy=-0.5)
     assert plain_alg.target_entropy == pytest.approx(-0.5 * ACT_DIM)
     assert plain.act(obs).abs().max().item() <= 1.0
@@ -529,10 +594,10 @@ def test_legacy_twin_critic_checkpoint_still_loads(capsys):
     legacy = {}
     for key, value in sd.items():
         if key.startswith("critic."):
-            legacy["critics.0." + key[len("critic."):]] = value
-            legacy["critics.1." + key[len("critic."):]] = value.clone()
+            legacy["critics.0." + key[len("critic.") :]] = value
+            legacy["critics.1." + key[len("critic.") :]] = value.clone()
         elif key.startswith("critic_target."):
-            legacy["critic_targets.0." + key[len("critic_target."):]] = value
+            legacy["critic_targets.0." + key[len("critic_target.") :]] = value
         else:
             legacy[key] = value
     assert not any(k.startswith("critic.") for k in legacy)
@@ -540,13 +605,13 @@ def test_legacy_twin_critic_checkpoint_still_loads(capsys):
     fresh = _make_policy()
     fresh.load_state_dict(legacy)
     assert "dropped" in capsys.readouterr().out
-    torch.testing.assert_close(fresh.critic.state_dict()["network.0.weight"],
-                               sd["critic.network.0.weight"])
+    torch.testing.assert_close(fresh.critic.state_dict()["network.0.weight"], sd["critic.network.0.weight"])
 
 
 # ---------------------------------------------------------------------------
 # Reference (JAX) aux loss: embedding MSE + reward MSE, averaged over D+1 slots
 # ---------------------------------------------------------------------------
+
 
 def _make_reference_policy(predict_reward: bool):
     return _make_policy(
@@ -614,8 +679,7 @@ def test_aux_loss_matches_reference_concat_mean_and_done_mask():
     import copy
 
     sd = copy.deepcopy(policy.state_dict())
-    total = alg._update_critic(critic_obs, actions, torch.zeros(B), truncated,
-                               aux_target, aux_reward, aux_done)
+    total = alg._update_critic(critic_obs, actions, torch.zeros(B), truncated, aux_target, aux_reward, aux_done)
     # Isolate the aux contribution by re-running with the aux term switched off.
     policy2 = _make_reference_policy(predict_reward=True)
     policy2.load_state_dict(sd)

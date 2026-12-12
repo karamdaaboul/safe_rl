@@ -101,7 +101,11 @@ def test_replay_storage_nstep_costs_truncate_at_episode_end() -> None:
     for i in range(32):
         c = torch.full((1,), float(i % 5))
         storage.add(
-            torch.zeros(1, 1), torch.zeros(1, 1), c, torch.ones(1), torch.zeros(1, 1),
+            torch.zeros(1, 1),
+            torch.zeros(1, 1),
+            c,
+            torch.ones(1),
+            torch.zeros(1, 1),
             costs=c.unsqueeze(-1).clone(),
         )
     batch = storage.sample(16)

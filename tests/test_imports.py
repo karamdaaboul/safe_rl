@@ -56,7 +56,6 @@ def test_package_layout_mirrors_rsl_rl() -> None:
         ("safe_rl.common.tail_eval", "safe_rl.utils.tail_eval"),
         ("safe_rl.cbf", "safe_rl.extensions"),
         ("safe_rl.filters", "safe_rl.extensions"),
-        ("safe_rl.analysis.paper_bench", "safe_rl.utils.paper_bench"),
     ],
 )
 def test_legacy_module_paths_alias_new_modules(old: str, new: str) -> None:

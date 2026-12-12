@@ -1,9 +1,8 @@
 from __future__ import annotations
 
+import torch
 from copy import deepcopy
 from typing import Any
-
-import torch
 
 from safe_rl.models.actor_critic import ActorCritic
 from safe_rl.models.critic import CategoricalCostCritic, HLGaussCostCritic, StandardCritic

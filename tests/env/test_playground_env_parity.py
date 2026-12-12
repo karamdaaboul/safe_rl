@@ -14,6 +14,7 @@ Runs on CPU; skipped unless mujoco_playground is importable (it lives in the ref
 from __future__ import annotations
 
 import numpy as np
+
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -40,8 +41,7 @@ def pair():
     reset_fn, step_fn = jax.jit(ref_env.reset), jax.jit(ref_env.step)
     ref_state = reset_fn(keys)
 
-    ours = MujocoPlaygroundVecEnv(env_id="Mjx" + TASK, num_envs=N, device="cpu",
-                                  seed=SEED, episode_length=EP_LEN)
+    ours = MujocoPlaygroundVecEnv(env_id="Mjx" + TASK, num_envs=N, device="cpu", seed=SEED, episode_length=EP_LEN)
     ours.reset()
     return dict(step_fn=step_fn, ref_state=ref_state, ours=ours, jnp=jnp)
 
@@ -59,10 +59,12 @@ def test_streams_are_identical_across_a_truncation_boundary(pair):
 
         assert np.allclose(np.asarray(ref_state.obs), obs.numpy(), atol=1e-4), f"obs diverged at step {t+1}"
         assert np.allclose(np.asarray(ref_state.reward), rew.numpy(), atol=1e-5), f"reward diverged at step {t+1}"
-        assert np.allclose(np.asarray(ref_state.done), done.numpy().astype(float), atol=1e-5), \
-            f"done diverged at step {t+1}"
-        assert np.allclose(np.asarray(ref_state.info["truncation"]), extras["time_outs"].numpy(), atol=1e-5), \
-            f"truncation flag diverged at step {t+1}"
+        assert np.allclose(
+            np.asarray(ref_state.done), done.numpy().astype(float), atol=1e-5
+        ), f"done diverged at step {t+1}"
+        assert np.allclose(
+            np.asarray(ref_state.info["truncation"]), extras["time_outs"].numpy(), atol=1e-5
+        ), f"truncation flag diverged at step {t+1}"
 
         if float(extras["time_outs"].max()) > 0.5:
             truncation_steps.append(t + 1)

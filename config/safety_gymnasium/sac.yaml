@@ -64,7 +64,7 @@ runner:
   run_name: ""
   logger: wandb  # tensorboard, wandb
   wandb_project: SafeRL
-  wandb_entity: uqerh-kit
+  wandb_entity: null  # your W&B entity; null uses your default
   wandb_dir: ./wandb_logs  # custom wandb directory (default: ./wandb)
 
   # -- Load and resume
