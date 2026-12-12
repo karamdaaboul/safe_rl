@@ -64,17 +64,17 @@ sbatch --export=ALL,TASK_ID=Unitree-Go2-Flat,NUM_ENVS=2048 experiments/juwels_un
 
 ### FastSAC
 ```bash
-sbatch --export=ALL,CONFIG=config/unitree_g1_flat_fast_sac.yaml experiments/juwels_unitree_rl_mjlab/unitree_rl_mjlab_train.sbatch
+sbatch --export=ALL,CONFIG=config/mjlab/unitree_g1_flat_fast_sac.yaml experiments/juwels_unitree_rl_mjlab/unitree_rl_mjlab_train.sbatch
 ```
 
 ### FastTD3
 ```bash
-sbatch --export=ALL,CONFIG=config/safety_gymnasium_fast_td3.yaml,NUM_ENVS=256 experiments/juwels_unitree_rl_mjlab/unitree_rl_mjlab_train.sbatch
+sbatch --export=ALL,CONFIG=config/safety_gymnasium/fast_td3.yaml,NUM_ENVS=256 experiments/juwels_unitree_rl_mjlab/unitree_rl_mjlab_train.sbatch
 ```
 
 ### REPPO (G1 Flat)
 ```bash
-sbatch --export=ALL,TASK_ID=Unitree-G1-Flat,CONFIG=config/unitree_g1_flat_reppo.yaml,NUM_ENVS=4096 experiments/juwels_unitree_rl_mjlab/unitree_rl_mjlab_train.sbatch
+sbatch --export=ALL,TASK_ID=Unitree-G1-Flat,CONFIG=config/mjlab/unitree_g1_flat_reppo.yaml,NUM_ENVS=4096 experiments/juwels_unitree_rl_mjlab/unitree_rl_mjlab_train.sbatch
 ```
 
 Evaluate a trained REPPO checkpoint on the G1 flat task:
@@ -124,17 +124,17 @@ Add `--cost_limits <value>` for constrained runs when needed.
 
 **PPO:**
 ```bash
-python scripts/train/train_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 36 --config config/safety_gymnasium_ppo.yaml
+python scripts/train/train_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 36 --config config/safety_gymnasium/ppo.yaml
 ```
 
 **FPPO with a cost limit:**
 ```bash
-python scripts/train/train_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 36 --config config/safety_gymnasium_fppo.yaml --cost_limits 25.0
+python scripts/train/train_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 36 --config config/safety_gymnasium/fppo.yaml --cost_limits 25.0
 ```
 
 **FastSAC:**
 ```bash
-python scripts/train/train_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 8 --config config/safety_gymnasium_fast_sac.yaml
+python scripts/train/train_safety_gymnasium.py --env_id SafetyCarGoal1-v0 --num_envs 8 --config config/safety_gymnasium/fast_sac.yaml
 ```
 
 ### Start Safety-Gymnasium training with `sbatch`
@@ -146,7 +146,7 @@ sbatch experiments/juwels_safety_gym/run_safety_gym.sh
 
 **Run a different config through the generic launcher (example: P3O):**
 ```bash
-sbatch --export=ALL,CONFIG=config/safety_gymnasium_p3o.yaml,COST_LIMIT=20.0 experiments/juwels_safety_gym/run_safety_gym.sh
+sbatch --export=ALL,CONFIG=config/safety_gymnasium/p3o.yaml,COST_LIMIT=20.0 experiments/juwels_safety_gym/run_safety_gym.sh
 ```
 
 **Dedicated FPPO launcher:**
@@ -195,7 +195,7 @@ tail -f logs/<job-name>-<JOB_ID>.out
 python scripts/eval/eval_safety_gymnasium.py \
   --env_id SafetyCarGoal1-v0 \
   --num_envs 1 \
-  --config config/safety_gymnasium_cpo.yaml \
+  --config config/safety_gymnasium/cpo.yaml \
   --checkpoint /Users/daaboul/workspaces/safe_rl/logs/safe_rl/13738388/model_499.pt \
   --cost_limits 25.0 \
   --episodes 5 \
@@ -207,7 +207,7 @@ python scripts/eval/eval_safety_gymnasium.py \
 python scripts/eval/eval_safety_gymnasium.py \
   --env_id SafetyCarGoal1-v0 \
   --num_envs 1 \
-  --config config/safety_gymnasium_cpo.yaml \
+  --config config/safety_gymnasium/cpo.yaml \
   --checkpoint /Users/daaboul/workspaces/safe_rl/logs/safe_rl/13738388/model_499.pt \
   --cost_limits 25.0 \
   --episodes 5 \

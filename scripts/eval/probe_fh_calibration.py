@@ -31,7 +31,7 @@ What it reports, and why each number is a term in the bound of codex/fh-dcmpo-ma
 
 Usage:
     python scripts/eval/probe_fh_calibration.py \
-        --env_id SafetyPointGoal1-v0 --config config/safety_gymnasium_fhdcmpo_goal1.yaml \
+        --env_id SafetyPointGoal1-v0 --config config/safety_gymnasium/fhdcmpo.yaml \
         --checkpoint logs/.../model_60000.pt --episodes 20
 """
 
@@ -47,8 +47,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from safe_rl.common.fh_cost import pit_from_quantiles, quantile_cvar, quantile_var  # noqa: E402
-from safe_rl.envs import make_env  # noqa: E402
+from safe_rl.extensions.fh_cost import pit_from_quantiles, quantile_cvar, quantile_var  # noqa: E402
+from safe_rl.env import make_env  # noqa: E402
 from safe_rl.runners import OffPolicyRunner  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -133,7 +133,6 @@ def main() -> None:
         def policy_fn(x):
             return policy.act(norm(x), deterministic=False)
 
-    critic = policy.cost_critics[0]
     if not getattr(policy, "is_quantile_cost_critic", False):
         raise SystemExit("probe expects a quantile cost critic (FH-DCMPO)")
 
@@ -156,7 +155,7 @@ def main() -> None:
             actions = policy_fn(obs)
             record = (step_in_ep % args.stride) == 0
             if record.any():
-                theta = critic(runner.critic_obs_normalizer(obs), actions)  # [n_envs, N]
+                theta = policy.cost_quantiles(obs, actions)  # [n_envs, N]; draws the dueling baseline
         for e in range(n_envs):
             if record[e]:
                 open_theta[e].append(theta[e].detach().float().cpu().clone())

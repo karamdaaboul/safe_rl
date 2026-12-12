@@ -6,7 +6,7 @@
 set -uo pipefail
 cd /home/human/workspaces/safe_rl
 PY=/home/human/venvs/agx_plain/bin/python
-CFG=config/rcppo_diag_G_scaledAdv.yaml
+CFG=config/experiments/rcppo/rcppo_diag_G_scaledAdv.yaml
 
 run() {
   local tag=$1 env_id=$2

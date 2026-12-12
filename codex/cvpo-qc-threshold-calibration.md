@@ -93,13 +93,13 @@ and not the M-step.
 - `get_penalty_info()` reports `eqc_as_episodic_cost` (Eqc back in episodic units) and
   `realized_cost_ema`, so the proxy-vs-reality gap is visible every update instead of silent.
 - The uniform-cost assumption is documented at the `qc_thres` computation.
-- `SafeActorCritic` (`safe_rl/modules/safe_actor_critic.py`) — accepts standard **or**
+- `SafeActorCritic` (`safe_rl/models/safe_actor_critic.py`) — accepts standard **or**
   distributional reward critics, so CVPO can use the C51 stack that MPO benefits from. Cost
   critics stay scalar by design (the E-step needs `Q_c` as a plain expectation, and reward and
   cost scales do not share a categorical support). Untested on a full run: the planned
   distributional CVPO arm was cancelled once the defect was traced to the cost target rather
   than the reward critic.
-- Tests: `tests/test_cvpo.py` covers both critic types, a CVPO update with distributional
+- Tests: `tests/algorithms/test_cvpo.py` covers both critic types, a CVPO update with distributional
   critics + n-step, and the calibration loop's tighten / never-loosen / static-when-off
   behaviour (19 tests).
 
@@ -108,8 +108,8 @@ and not the M-step.
 Do not pursue further reweighting-based fixes for CVPO on this task family. The evidence now
 points where [[cvpo-negative-result]] already pointed, with the alternative explanations
 eliminated: use runtime shielding that decouples safety from the policy's own action
-distribution — the CBF projection (`safe_rl/cbf/`) or the learned reachability filter
-(`safe_rl/filters/`). If CVPO is revisited, the prerequisite is a candidate-generation scheme
+distribution — the CBF projection (`safe_rl/extensions/`) or the learned reachability filter
+(`safe_rl/extensions/`). If CVPO is revisited, the prerequisite is a candidate-generation scheme
 that can propose actions outside the current policy's support.
 
 Cross-refs: [[cvpo-negative-result]] (CarGoal2, bang-bang lambda), [[m0-baselines]] (FSRL

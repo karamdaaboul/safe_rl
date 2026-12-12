@@ -134,7 +134,7 @@ It cost me a control run I first reported as "fair".
 | update loop: epochs, per-epoch reshuffle, critic-then-actor on the same minibatch, clip scope, pi_old freeze | identical |
 | critic prior | learnable `nn.Parameter` on both |
 
-Tests: `tests/test_reference_numerical_parity.py` (12), `tests/test_playground_env_parity.py` (2).
+Tests: `tests/algorithms/test_reference_numerical_parity.py` (12), `tests/env/test_playground_env_parity.py` (2).
 Harnesses in the session scratchpad: `mb_capture.py` (per-minibatch), `numerical_parity.py`,
 `grad_flow.py`, `rollout_diff.py`, `sync_check.py`.
 
@@ -189,7 +189,7 @@ variances).
 * **Evaluating on the training env would have manufactured a win.** Their eval env uses
   `reconfiguration_freq=1`; the training env does not reconfigure at all, so
   `PickSingleYCB-v1`/`PokeCube-v1` would be scored on the one scene they trained against. Fixed
-  with a lazily-built eval twin; guarded by `tests/test_bench_eval_parity.py`.
+  with a lazily-built eval twin; guarded by `tests/runners/test_bench_eval_parity.py`.
 * **Per-task ManiSkill gamma is derived and not constant**: `1 - 10/max_episode_steps` gives
   0.80 / 0.875 (`RollBall`) / 0.90 (`PegInsertionSide`, `UnitreeG1*`). Configs are generated from
   the installed registry because a wrong gamma here once flatlined a full 50M-step run.

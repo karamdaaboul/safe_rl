@@ -1,3 +1,0 @@
-Fri Jul  3 10:09:57 2026
-ERROR: could not initialize GLFW
-

@@ -13,7 +13,7 @@ rejected) on evidence rather than assertion.
 | 12:30:58 | `reppo_v00_s1` starts |
 | 13:29:17 | `reppo_v00_s2` starts |
 | 13:40:06 | `reppo_v00_s4` starts |
-| **13:43:09** | **`safe_rl/modules/reppo_actor_critic.py` modified (concurrent session)** |
+| **13:43:09** | **`safe_rl/models/reppo_actor_critic.py` modified (concurrent session)** |
 | **13:43:20** | **`safe_rl/algorithms/reppo.py` modified (concurrent session)** |
 | 14:23:36 | `reppo_v00_s3` starts |
 | 14:38:24 | `reppo_v00_s5` starts |

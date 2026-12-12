@@ -33,7 +33,7 @@ SLSQP to optimality every update, warm-started, bounded `[1e-6, 1e6]`.
 C-TruDi rule-1 behaviour ("duals are computed, never learned").
 
 Confirmed empirically: `dg/deta = eps - KL(q*||pi_old)` exactly (derivation in
-`tests/test_mpo.py::test_mpo_dual_optimum_satisfies_kkt_on_eta`), and in a live Ant-Flat run the
+`tests/algorithms/test_mpo.py::test_mpo_dual_optimum_satisfies_kkt_on_eta`), and in a live Ant-Flat run the
 logged `dual_residual_eta` sits at ~7.6e-4 against `eps_dual = 0.1`, with SLSQP converging in
 2 iterations from the warm start.
 
@@ -132,7 +132,7 @@ All new behaviour is **default-off**, so existing runs and results are unaffecte
 Two arms, identical except the four flags, 256 envs, 100k iterations (~25.6M env steps), one per
 GPU (`CUDA_DEVICE_ORDER=PCI_BUS_ID`, arm A on the Blackwell, arm B on the Ada):
 
-| | `config/mjlab_ant_mpo.yaml` (A) | `config/mjlab_ant_mpo_acme.yaml` (B) |
+| | `config/mjlab/ant_mpo.yaml` (A) | `config/experiments/mpo_sac/mjlab_ant_mpo_acme.yaml` (B) |
 |---|---|---|
 | `per_dim_constraining` | false | true |
 | `kl_mean_constraint` / `kl_var_constraint` | 0.01 / 1e-4 (summed over 8 dims) | 0.00125 / 1.25e-5 (per dim — same total budget) |
@@ -148,7 +148,7 @@ baseline stands.
 A third arm was added once the first telemetry came in, because the baseline's failure had an
 obvious single-variable explanation worth isolating:
 
-- **arm C** = `config/mjlab_ant_mpo_caps.yaml`, arm A with **only** `alpha_mean_max` 0.1 -> 10 and
+- **arm C** = `config/experiments/mpo_sac/mjlab_ant_mpo_caps.yaml`, arm A with **only** `alpha_mean_max` 0.1 -> 10 and
   `alpha_var_max` 10 -> 1000. Nothing else changes.
 
 ### Results — mechanism (iteration 200, ~51k env steps, decisive and stable)
@@ -263,7 +263,7 @@ multipliers free and integrating; E-step healthy and identical in all three
 
 ### v2 (improved) results — the fixes compound
 
-`config/mjlab_ant_mpo_v2.yaml` = arm B's four parity flags + `target_actor_update: hard`
+`config/experiments/mpo_sac/mjlab_ant_mpo_v2.yaml` = arm B's four parity flags + `target_actor_update: hard`
 (period 100). Committed code changes (raised cap defaults, hard-update option, normalizer fix,
 diagnostics): `feature/em-algorithms` @ 14858c7.
 
@@ -282,7 +282,7 @@ alpha_var settled ~126 (the old cap of 10 would have pinned 12x over). Single se
 with a concurrent 1024-env REPPO run.
 
 **mjlab Humanoid-Flat (D=21), 36k iterations, 256 envs (tail-30):**
-`config/mjlab_humanoid_mpo_v2.yaml` (per-dim eps = 0.01/21, 1e-4/21 — note the mjlab Humanoid
+`config/experiments/mpo_sac/mjlab_humanoid_mpo_v2.yaml` (per-dim eps = 0.01/21, 1e-4/21 — note the mjlab Humanoid
 has 21 action dims, not classic MuJoCo's 17).
 
 - **reward 58.7, eplen 862/1000**, still climbing at budget exhaustion (no plateau):
@@ -294,7 +294,7 @@ has 21 action dims, not classic MuJoCo's 17).
   run's completion; env-count differs 4x, so compare at equal env steps, not iterations.
 
 **Humanoid target-update ablation (2026-07-31): hard copy vs Polyak is a TIE at the ceiling.**
-`config/mjlab_humanoid_mpo_acme.yaml` = the v2 config minus the two target_actor lines
+`config/experiments/mpo_sac/mjlab_humanoid_mpo_acme.yaml` = the v2 config minus the two target_actor lines
 (Polyak, the original behaviour). Same env, same budget, back-to-back on the same GPU:
 
 | | v2 (hard copy) | acme (Polyak) |

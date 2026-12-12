@@ -51,8 +51,8 @@ actions outside `[-1,1]`, max |a| = 3.79**. Any Q-greedy-vs-mode comparison buil
 would have been meaningless. This is V2's core measurement, so the fix was mandatory
 before V2, not cosmetic.
 
-**New files:** `config/mjlab_go2_reppo_v00_baseline.yaml` (byte-identical to
-`v28_refparity` outside the header), `config/mjlab_go2_ppo.yaml` (transcribed from the
+**New files:** `config/experiments/reppo/mjlab_go2_reppo_v00_baseline.yaml` (byte-identical to
+`v28_refparity` outside the header), `config/mjlab/go2_ppo.yaml` (transcribed from the
 JUWELS run's resolved `agent.yaml`, which had no YAML in-repo),
 `scripts/eval/eval_matrix.py`, `scripts/analysis/{plot_v00,build_arms_manifest}.py`,
 `reports/EVAL_PROTOCOL.md`, `experiments/registry.csv`.
@@ -61,7 +61,7 @@ JUWELS run's resolved `agent.yaml`, which had no YAML in-repo),
 
 ## Correctness tests
 
-`tests/test_eval_protocol.py` — 9 tests, all passing. Full suite: **574 passed**.
+`tests/utils/test_eval_protocol.py` — 9 tests, all passing. Full suite: **574 passed**.
 
 - Q-argmax returns actions within `[-1,1]`, including with σ forced wide (the regime the
   bug appeared in — REPPO holds σ≈0.5 all run).
@@ -98,7 +98,7 @@ scratchpad launcher scripts; representative form:
 
 ```bash
 python scripts/train/unitree_mjlab.py --env_id Unitree-Go2-Flat --num_envs 1024 \
-  --config config/mjlab_go2_reppo_v00_baseline.yaml --seed $S --experiment_name go2_v00 \
+  --config config/experiments/reppo/mjlab_go2_reppo_v00_baseline.yaml --seed $S --experiment_name go2_v00 \
   --logger tensorboard --run_name reppo_v00_s$S
 python scripts/eval/eval_matrix.py --manifest experiments/v00/arms.json --out experiments/v00 --protocol E1
 ```

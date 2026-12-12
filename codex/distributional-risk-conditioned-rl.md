@@ -292,12 +292,12 @@ while neutral → averse is a bad one (**−4% cost for −58% reward**).
 ```bash
 # risk-conditioned training -- --deterministic is REQUIRED for reproducibility (sec. 3.10)
 python scripts/train/train_safety_gymnasium.py --env_id SafetyPointGoal1-v0 --num_envs 8 \
-  --config config/safety_gymnasium_dmpo_risk_goal1.yaml --max_iterations 60000 \
+  --config config/experiments/dmpo/safety_gymnasium_dmpo_risk_goal1.yaml --max_iterations 60000 \
   --seed 4 --cost_limits 25.0 --deterministic
 
 # evaluate one mode (level: 0 = seeking, 0.5 = neutral, 1 = averse)
 python scripts/eval/eval_safety_gymnasium.py --env_id SafetyPointGoal1-v0 --num_envs 1 \
-  --config config/safety_gymnasium_dmpo_risk_goal1.yaml --checkpoint <model.pt> \
+  --config config/experiments/dmpo/safety_gymnasium_dmpo_risk_goal1.yaml --checkpoint <model.pt> \
   --episodes 1 --seed 0 --risk_level 1.0 --cost_limits 25.0
 ```
 
@@ -305,7 +305,7 @@ python scripts/eval/eval_safety_gymnasium.py --env_id SafetyPointGoal1-v0 --num_
 > 0 = seeking, 1 = averse), while `risk_levels` in the config are *CVaR tail fractions*
 > (`1.0` = neutral). The value `1.0` means opposite ends in the two places.
 
-**Tests:** `tests/test_risk_conditioned_cost.py` (7) — statistic selection per mode, monotone
+**Tests:** `tests/algorithms/test_risk_conditioned_cost.py` (7) — statistic selection per mode, monotone
 ordering, the floor preventing a degenerate lower tail, tail-mean-vs-quantile, interpolated levels
 snapping to the nearest trained mode, per-mode metrics keyed by the finished episode's mode.
 

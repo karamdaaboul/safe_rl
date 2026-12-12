@@ -31,7 +31,7 @@ def _config_paths() -> list[Path]:
 @pytest.mark.parametrize("config_path", _config_paths(), ids=lambda path: str(path.relative_to(PROJECT_ROOT)))
 def test_config_class_names_resolve(config_path: Path) -> None:
     import safe_rl.algorithms as algorithms
-    import safe_rl.modules as modules
+    import safe_rl.models as models
     import safe_rl.runners as runners
 
     with config_path.open("r", encoding="utf-8") as file:
@@ -42,7 +42,7 @@ def test_config_class_names_resolve(config_path: Path) -> None:
     runner_name = cfg.get("runner_class_name", "OnPolicyRunner")
 
     assert hasattr(algorithms, algorithm_name), f"{config_path} references unknown algorithm {algorithm_name!r}"
-    assert hasattr(modules, policy_name), f"{config_path} references unknown policy {policy_name!r}"
+    assert hasattr(models, policy_name), f"{config_path} references unknown policy {policy_name!r}"
     assert hasattr(runners, runner_name), f"{config_path} references unknown runner {runner_name!r}"
 
 

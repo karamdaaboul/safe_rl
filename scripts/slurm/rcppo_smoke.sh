@@ -22,7 +22,7 @@ NUM_ENVS=${1:-8}
 MAX_ITERS=${2:-5}
 COST_LIMIT=${3:-0.1}
 ENV_ID=${4:-SafetyPointGoal1-v0}
-CONFIG=${5:-config/safety_gymnasium_rcppo.yaml}
+CONFIG=${5:-config/safety_gymnasium/rcppo.yaml}
 
 module --force purge
 module load Stages/2024 GCCcore/.12.3.0 Python/3.11.3

@@ -14,7 +14,7 @@ pi_boot).
 
 Usage:
     CUDA_VISIBLE_DEVICES=1 python scripts/analysis/boot_ema_report.py \
-        --config config/safety_gymnasium_fhdcmpo_b1_bootema.yaml \
+        --config config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_b1_bootema.yaml \
         --run_dirs logs/safety_gymnasium/SafetyPointGoal1-v0/FHDCMPO/<baseline> \
                    logs/safety_gymnasium/SafetyPointGoal1-v0/FHDCMPO/<b1> ... \
         --labels baseline b1_tau0.005 ...
@@ -38,8 +38,8 @@ sys.path.insert(0, str(REPO / "scripts" / "analysis"))
 
 from eval_safety_gymnasium import load_train_cfg, obs_shaping_env_kwargs, parse_cost_limits  # noqa: E402
 
-from safe_rl.common.fh_cost import pit_from_quantiles, quantile_cvar, quantile_var  # noqa: E402
-from safe_rl.envs import make_env  # noqa: E402
+from safe_rl.extensions.fh_cost import pit_from_quantiles, quantile_cvar, quantile_var  # noqa: E402
+from safe_rl.env import make_env  # noqa: E402
 from safe_rl.runners import OffPolicyRunner  # noqa: E402
 
 

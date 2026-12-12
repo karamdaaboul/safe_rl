@@ -16,8 +16,8 @@
 # Usage: sbatch mpo_mjlab_x4.sh SPEC [SPEC SPEC SPEC]
 #   SPEC = config,seed,num_envs,run_name,env_id,max_iters   (comma-separated)
 #   e.g. sbatch mpo_mjlab_x4.sh \
-#     config/mjlab_ant_mpo_best.yaml,1,256,ant_best_s1,Ant-Flat,36000 \
-#     config/mjlab_ant_mpo_best.yaml,2,256,ant_best_s2,Ant-Flat,36000
+#     config/experiments/mpo_sac/mjlab_ant_mpo_best.yaml,1,256,ant_best_s1,Ant-Flat,36000 \
+#     config/experiments/mpo_sac/mjlab_ant_mpo_best.yaml,2,256,ant_best_s2,Ant-Flat,36000
 #
 # Each slot trains, then runs the 50-episode deterministic eval on its final
 # checkpoint (same pipeline as reppo_mjlab.sh). Per-run stdout goes to

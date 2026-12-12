@@ -47,8 +47,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--c2_dir", required=True)
     ap.add_argument("--c3_dirs", nargs="+", required=True)
-    ap.add_argument("--c2_config", default="config/safety_gymnasium_fhdcmpo_c2_spreadmatch_med.yaml")
-    ap.add_argument("--c3_config", default="config/safety_gymnasium_fhdcmpo_c3_spreadmatch_cvar.yaml")
+    ap.add_argument("--c2_config", default="config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_c2_spreadmatch_med.yaml")
+    ap.add_argument("--c3_config", default="config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_c3_spreadmatch_cvar.yaml")
     args = ap.parse_args()
 
     c2_viol = last3(args.c2_dir, "Eval/violation_rate")

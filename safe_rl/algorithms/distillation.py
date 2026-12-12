@@ -4,7 +4,7 @@ import torch.nn as nn
 import torch.optim as optim
 
 # safe-rl
-from safe_rl.modules import StudentTeacher, StudentTeacherRecurrent
+from safe_rl.models import StudentTeacher, StudentTeacherRecurrent
 from safe_rl.storage import RolloutStorage
 
 

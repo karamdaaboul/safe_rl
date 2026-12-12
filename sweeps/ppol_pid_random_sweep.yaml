@@ -19,7 +19,7 @@ parameters:
   env_id:
     value: "SafetyCarGoal1-v0"
   config:
-    value: "config/safety_gymnasium_ppol_pid.yaml"
+    value: "config/safety_gymnasium/ppol_pid.yaml"
   num_envs:
     value: 40
   max_iterations:

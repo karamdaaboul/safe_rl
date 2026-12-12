@@ -26,7 +26,7 @@ sensors (accelerometer, velocimeter, gyro, magnetometer) carry no goal informati
 **Why a wrapper, not a safety-gymnasium config kwarg:** the `GoalLevelN` task classes
 re-add their own `Goal(...)` in `__init__` *after* the config dict is parsed, clobbering
 any config-injected `Goal(is_lidar_observed=False)`. So `HiddenGoalWrapper`
-(`safe_rl/envs/hidden_goal_wrapper.py`) sets `task.goal.is_lidar_observed = False` and
+(`safe_rl/env/hidden_goal_wrapper.py`) sets `task.goal.is_lidar_observed = False` and
 calls `task.build_observation_space()` post-construction — the dims are physically
 removed from the observation space, not masked/zeroed.
 

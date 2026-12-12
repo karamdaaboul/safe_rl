@@ -84,11 +84,11 @@ fixed seed. Cost is one extra `sample()` per update, negligible beside the E-ste
 | `safe_rl/algorithms/safe_sac.py` | separate stratified cost batch; per-transition cost loss `(w * (Q_c - target)^2).mean()` in both the scalar and the (dormant) distributional branch; `_last_replay_info`. |
 | `safe_rl/algorithms/cvpo.py` | `get_penalty_info()` merges `_last_replay_info`. |
 | `safe_rl/utils/logger.py` | `replay_*` -> `Replay/*` routing rule. |
-| `config/safety_gymnasium_cvpo_hazard.yaml` | `criticfix_lam4` + `hazard_fraction: 0.25`. |
-| `tests/test_hazard_replay.py` | 24 tests. |
+| `config/experiments/cvpo/safety_gymnasium_cvpo_hazard.yaml` | `criticfix_lam4` + `hazard_fraction: 0.25`. |
+| `tests/algorithms/test_hazard_replay.py` | 24 tests. |
 
 `hazard_fraction: 0.0` is the default and short-circuits before any RNG use, so every
-existing run is unaffected; `tests/test_hazard_replay.py` pins that the disabled path
+existing run is unaffected; `tests/algorithms/test_hazard_replay.py` pins that the disabled path
 reproduces the old `torch.randint` draw index-for-index.
 
 ## Deviations from the brief
@@ -105,7 +105,7 @@ reproduces the old `torch.randint` draw index-for-index.
    `cvpo.py` defines no critic loss at all. It is implemented there once, with weights
    defaulting to `None` (arithmetically identical to the old `F.mse_loss`), rather than
    forked into CVPO — the repo explicitly guards against a divergent copy of a critic loss
-   (`tests/test_safe_sac_nstep.py:48`). Only CVPO configs enable it and only CVPO logs it.
+   (`tests/algorithms/test_safe_sac_nstep.py:48`). Only CVPO configs enable it and only CVPO logs it.
 
 ## Known limitations — report these, do not tune them away
 
@@ -166,7 +166,7 @@ they see the unchanged uniform batch, so a divergence there means the isolation 
 
 The actual readout is the calibration slope from `scratchpad/cost_critic_probe.py`
 (baseline 0.165, gate 0.85–1.15) alongside realized cost and reward, A/B against
-`config/safety_gymnasium_cvpo_criticfix_lam4.yaml` on >= 5 seeds.
+`config/experiments/cvpo/safety_gymnasium_cvpo_criticfix_lam4.yaml` on >= 5 seeds.
 
 Cross-refs: [[cvpo-cost-critic-investigation]] (the measurement this addresses),
 [[cvpo-negative-result]], [[safe-sac-inheritance-refactor]] (why the cost path lives in

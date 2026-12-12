@@ -22,7 +22,7 @@ NUM_ENVS=${1:-36}
 MAX_ITERS=${2:-500}
 COST_LIMIT=${3:-0.1}
 ENV_ID=${4:-SafetyPointGoal1-v0}
-CONFIG=${5:-config/safety_gymnasium_rcppo.yaml}
+CONFIG=${5:-config/safety_gymnasium/rcppo.yaml}
 
 module --force purge
 module load Stages/2024 GCCcore/.12.3.0 Python/3.11.3
@@ -52,4 +52,4 @@ echo "=== DONE rcppo rc=$? ==="
 
 # NOTE: do NOT `wandb sync` here. Booster compute nodes have no internet, so the sync
 # hangs until the job hits its wall-clock limit (wasting the whole remaining allocation).
-# Sync offline runs afterward from a login node instead: `bash wandb_sync.sh`.
+# Sync offline runs afterward from a login node instead: `bash scripts/slurm/wandb_sync.sh`.

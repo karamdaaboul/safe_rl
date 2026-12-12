@@ -19,7 +19,7 @@
 # Usage: sbatch reppo_mjlab.sh CONFIG SEED [NUM_ENVS] [RUN_NAME] [ENV_ID] [MAX_ITERS]
 #   CONFIG=none runs the task's registered PPO config (safe_rl PPO class) instead
 #   of a YAML — the baseline arm of algorithm comparisons.
-#   e.g. sbatch reppo_mjlab.sh config/mjlab_go2_reppo_v24.yaml 1 4096 go2_reppo Unitree-Go2-Flat 381
+#   e.g. sbatch reppo_mjlab.sh config/experiments/reppo/mjlab_go2_reppo_v24.yaml 1 4096 go2_reppo Unitree-Go2-Flat 381
 set -uo pipefail
 CONFIG=${1:?config yaml or 'none' required}
 SEED=${2:?seed required}
@@ -84,4 +84,4 @@ python -u scripts/eval/unitree_mjlab.py \
 echo "=== EVAL DONE rc=$? ==="
 
 # NOTE: no `wandb sync` here — Booster compute nodes have no internet; sync
-# offline runs from a login node afterward (see wandb_sync.sh).
+# offline runs from a login node afterward (see scripts/slurm/wandb_sync.sh).

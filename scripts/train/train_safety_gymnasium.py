@@ -7,15 +7,10 @@ from typing import Any, Dict, Tuple
 
 import yaml
 
-from safe_rl.envs import make_env
+from safe_rl.env import make_env
 from safe_rl.runners import OffPolicyRunner, OnPolicyRunner
+from safe_rl.runners.registry import OFF_POLICY_ALGORITHMS, SAFE_ALGORITHMS
 from safe_rl.utils.seeding import seed_everything
-
-# Algorithms that use off-policy training
-OFF_POLICY_ALGORITHMS = {"SAC", "TD3", "SafeSAC", "FastSAC", "FastTD3"}
-
-# Algorithms that use on-policy training
-ON_POLICY_ALGORITHMS = {"PPO", "P3O", "PPOL_PID", "RCPPO", "CUP", "REPPO", "Distillation"}
 
 
 def load_train_cfg(config_path: str) -> Tuple[Dict[str, Any], Dict[str, Any], int, str, str]:
@@ -107,6 +102,8 @@ def load_train_cfg(config_path: str) -> Tuple[Dict[str, Any], Dict[str, Any], in
             #                            episodes costs as much as a large slice of the
             #                            training budget
             "eval_modes": runner_cfg.get("eval_modes", ["ode", "sde"]),
+            # Episodic-cost estimate the constraint update sees (OnPolicyRunner.cost_signal).
+            "cost_signal": runner_cfg.get("cost_signal", "episodes"),
         }
         # Handle symmetry config for on-policy algorithms
         symmetry_cfg = algorithm_cfg.get("symmetry_cfg")
@@ -156,7 +153,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Train Safe-RL agents on Safety-Gymnasium environments.")
     parser.add_argument("--env_id", type=str, required=True, help="Safety-Gymnasium env id (e.g. SafetyCarGoal1-v0).")
     parser.add_argument("--num_envs", type=int, default=8, help="Number of vectorized environments.")
-    parser.add_argument("--config", type=str, default="config/dummy_config.yaml", help="Path to training config.")
+    parser.add_argument("--config", type=str, default="config/safety_gymnasium/ppo.yaml", help="Path to training config.")
     parser.add_argument("--device", type=str, default="cpu", help="Torch device for training.")
     parser.add_argument("--max_iterations", type=int, default=None, help="Override max iterations from config.")
     parser.add_argument("--cost_limits", type=str, default=None, help="Comma-separated cost limits.")
@@ -425,11 +422,8 @@ def main() -> None:
         # Use cost_limits from config if not provided via CLI
         cost_limits = algorithm_cfg["cost_limits"]
 
-    # Pass cost_limits to algorithm config for Safe RL algorithms
-    if (
-        algorithm_cfg.get("class_name") in ("SafeSAC", "SafePPO", "PPOL_PID", "RCPPO", "P3O", "CUP")
-        and cost_limits is not None
-    ):
+    # Pass cost_limits to every safe RL algorithm; the CLI value must win over the config's.
+    if algorithm_cfg.get("class_name") in SAFE_ALGORITHMS and cost_limits is not None:
         algorithm_cfg["cost_limits"] = cost_limits
     # For RCPPO the limit is a feasibility threshold on the reachability value, not a budget.
     if algorithm_cfg.get("class_name") == "RCPPO" and cost_limits is not None:
@@ -480,7 +474,7 @@ def main() -> None:
     )
 
     if vision and args.vision_encoder != "none":
-        from safe_rl.envs import VisionFeatureWrapper
+        from safe_rl.env import VisionFeatureWrapper
 
         env = VisionFeatureWrapper(
             env,
@@ -494,6 +488,13 @@ def main() -> None:
             f"[INFO] Vision: frozen {args.vision_encoder} at {args.vision_size}x{args.vision_size} -> "
             f"{env.num_features}-d features + {env.num_proprio}-d proprio (asymmetric critics on full state)."
         )
+
+    # Horizon settings written as "episode_length" take the env's episode length, so one config fits
+    # tasks of different lengths (CRAX Reacher episodes are 200 steps, Goal 1000).
+    for key in ("corrector_budget_horizon", "cost_horizon"):
+        if algorithm_cfg.get(key) == "episode_length":
+            algorithm_cfg[key] = int(env.max_episode_length)
+            print(f"[INFO] algorithm.{key} = episode length = {algorithm_cfg[key]}")
 
     alg_name = algorithm_cfg.get("class_name", "unknown")
     # Second-resolution timestamp alone is NOT unique: two runs launched in the same second (two
@@ -578,7 +579,10 @@ def main() -> None:
                 runner.alg.policy.actor.std.fill_(args.resume_reset_std)
             print(f"[INFO] Actor std re-inflated to {args.resume_reset_std} for constraint-rescue exploration.")
 
-    runner.learn(max_iterations)
+    # Envs that reset in lockstep (CRAX) end every episode on the same step; start them at random
+    # points of their first episode so episodic statistics (and the multipliers fed by them) update
+    # every iteration instead of once per episode length.
+    runner.learn(max_iterations, init_at_random_ep_len=getattr(env, "supports_random_episode_start", False))
     env.close()
 
 

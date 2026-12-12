@@ -6,7 +6,7 @@ file:line. The MPO E-step/M-step derivation is **not** repeated here — see
 cost critic, and the **constrained** E-step that consumes it.*
 
 QR-DMPO = MPO's actor (E-step / M-step) + CVPO's cost-constrained E-step + a QR-DQN quantile
-critic on **both** channels. Config: `config/safety_gymnasium_qrdmpo_goal1.yaml`.
+critic on **both** channels. Config: `config/experiments/dmpo/safety_gymnasium_qrdmpo_goal1.yaml`.
 
 ---
 
@@ -122,7 +122,7 @@ untouched.
 **Conclusion: $\kappa$ is not the lever.** Confirmed by derivation and by experiment. The
 saturation mechanism is real but needs a different fix — a loss whose gradient scales with
 the error (e.g. dropping the $/\kappa$ normalisation, or a scale-aware target), not a larger
-threshold. Config kept at `config/safety_gymnasium_qrdmpo_kappa5.yaml` for reproduction; do
+threshold. Config kept at `config/experiments/dmpo/safety_gymnasium_qrdmpo_kappa5.yaml` for reproduction; do
 not adopt it.
 
 *Process note: the $/\kappa$ was visible in `critic.py:679` the whole time. Deriving the

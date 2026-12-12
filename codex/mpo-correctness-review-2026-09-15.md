@@ -100,7 +100,7 @@ candidate sampling and policy evaluation when implementing the paper algorithm.
 
 ### P2 — Configured mean critic reduction is ignored
 
-`config/safety_gymnasium_mpo.yaml:27` and several parity configs request
+`config/safety_gymnasium/mpo.yaml:27` and several parity configs request
 `estep_q_reduction: mean`. MPO has no such argument; SAC prints an ignored-argument
 warning and discards it (`sac.py:115–116`). `mpo.py:264` always takes the minimum.
 A probe with Q1=0 and Q2=2 returned zero despite requesting the mean (one).
@@ -163,7 +163,7 @@ variant choice, not a reason to reverse the implemented KL arguments.
 Two qualifications matter:
 
 1. Five primal/dual iterations with upper-capped multipliers do not guarantee a
-   feasible final actor. `config/bench4/mpo.yaml:32–33` and `config/brax_mpo.yaml:40–41`
+   feasible final actor. `config/experiments/bench4/mpo.yaml:32–33` and `config/brax/mpo.yaml:40–41`
    still use the old low caps 0.1/10; defaults are 10/1000. Larger finite caps also
    require monitoring. For a fixed unit-variance Gaussian with weighted sample
    mean m, penalized optimum `mu=m/(1+alpha)` gives KL `m^2/(2*(1+alpha)^2)`.
@@ -179,7 +179,7 @@ Two qualifications matter:
 
 `codex/mpo-estep-mstep-math.md` overstates the solver as exact/unconditionally
 better than Acme. The numerical probes above show why that is not justified.
-Its split-MLE scaling explanation and the comment in `tests/test_mpo.py:181`
+Its split-MLE scaling explanation and the comment in `tests/algorithms/test_mpo.py:181`
 also confuse loss value with gradient: at online=old, the split loss value is
 doubled, but its mean and log-std gradients equal the coupled gradients because
 the old halves are detached. Probe gradients were `[0.969686, 1.677825]` for both.
@@ -189,7 +189,7 @@ Do not divide the split loss by two on the basis of that existing value-only tes
 
 ```bash
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python -m pytest -q \
-  tests/test_mpo.py tests/test_mean_l2_penalty.py tests/test_offpolicy_diag.py
+  tests/algorithms/test_mpo.py tests/algorithms/test_mean_l2_penalty.py tests/algorithms/test_offpolicy_diag.py
 ```
 
 Result: **47 passed in 6.06 seconds** with PyTorch 2.10.0 and SciPy 1.15.3.

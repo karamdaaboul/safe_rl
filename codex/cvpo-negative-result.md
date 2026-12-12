@@ -85,8 +85,8 @@ SAC slot and can be ignored).
 
 Do **not** rely on CVPO (or any own-policy-reweighting / penalty / Lagrangian method) to *find* safe
 behaviour from an unsafe start on a level-2/3 task. The reliable path is **runtime shielding** that
-decouples skill from safety — the CBF projection (`safe_rl/cbf/`, config
-`safety_gymnasium_p3o_cbf.yaml`) or the learned reachability filter (`safe_rl/filters/`). Shielded
+decouples skill from safety — the CBF projection (`safe_rl/extensions/`, config
+`safety_gymnasium_p3o_cbf.yaml`) or the learned reachability filter (`safe_rl/extensions/`). Shielded
 P3O run launched on CarGoal2 alongside this note; see `codex/cbf-shielded-run.md` for results.
 
 Cross-refs: [[distributional-cost-critic.md]] (frontier confirmed under P3O + HL-Gauss cost critic).

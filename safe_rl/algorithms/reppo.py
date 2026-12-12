@@ -8,7 +8,8 @@ import torch.nn.functional as F
 import torch.optim as optim
 from torch.distributions import Normal
 
-from safe_rl.modules import REPPOActorCritic, RewardNormalization
+from safe_rl.models import REPPOActorCritic
+from safe_rl.modules import RewardNormalization
 from safe_rl.storage import RolloutStorage
 
 

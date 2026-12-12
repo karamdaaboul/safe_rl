@@ -8,25 +8,14 @@ from copy import deepcopy
 
 import torch
 
-from safe_rl.envs import VecEnv
+from safe_rl.env import VecEnv
 from safe_rl.modules import EmpiricalNormalization, RewardNormalization
+from safe_rl.runners.registry import SAFE_OFF_POLICY_ALGORITHMS, resolve_class
 from safe_rl.utils import NStepReturnAggregator
 from safe_rl.utils.console import get_logger
 from safe_rl.utils.logger import Logger
 
 LOGGER = get_logger(__name__)
-
-
-def _resolve_class(module_name: str, class_name: str, kind: str) -> type:
-    """Resolve a config's ``class_name`` string to a class."""
-    import importlib
-
-    module = importlib.import_module(module_name)
-    try:
-        return getattr(module, class_name)
-    except AttributeError:
-        available = ", ".join(sorted(n for n in dir(module) if not n.startswith("_")))
-        raise ValueError(f"Unknown {kind} class_name {class_name!r}. {module_name} exports: {available}") from None
 
 
 class OffPolicyRunner:
@@ -66,7 +55,7 @@ class OffPolicyRunner:
 
         # Build actor-critic model
         policy_class_name = self.policy_cfg.pop("class_name", "SACActorCritic")
-        policy_class = _resolve_class("safe_rl.modules", policy_class_name, "policy")
+        policy_class = resolve_class("safe_rl.models", policy_class_name, "policy")
 
         # TD3ActorCritic needs num_envs for its per-env exploration noise buffer.
         if policy_class_name == "TD3ActorCritic":
@@ -86,7 +75,7 @@ class OffPolicyRunner:
 
         # Set cost_limits for safe RL algorithms
         # Prioritize cost_limits from config, fall back to environment
-        if alg_class_name in ("SafeSAC", "CVPO", "CVPOPerState", "FHDCMPO", "FHDCMPODIME", "FHDCMPOPerState"):
+        if alg_class_name in SAFE_OFF_POLICY_ALGORITHMS:
             if "cost_limits" not in self.alg_cfg or self.alg_cfg["cost_limits"] is None:
                 if hasattr(self.env, "cost_limits") and self.env.cost_limits is not None:
                     self.alg_cfg["cost_limits"] = self.env.cost_limits
@@ -97,7 +86,7 @@ class OffPolicyRunner:
                         "pass --cost_limits argument to the training script."
                     )
 
-        alg_class = _resolve_class("safe_rl.algorithms", alg_class_name, "algorithm")
+        alg_class = resolve_class("safe_rl.algorithms", alg_class_name, "algorithm")
 
         # Forward n_step into the algorithm so it can set bellman_gamma = gamma ** n_step.
         self.n_step = int(self.runner_cfg.get("n_step", 1))
@@ -574,6 +563,7 @@ class OffPolicyRunner:
         # tensors behind. Warn rather than raise, so checkpoints predating this key (which
         # carry no `policy_cfg`) still load exactly as they did before.
         self._warn_on_policy_cfg_mismatch(loaded_dict.get("policy_cfg"), path)
+        self._assert_cost_critic_shapes_load(loaded_dict.get("model_state_dict"), path)
 
         # Load model
         self.actor_critic.load_state_dict(loaded_dict["model_state_dict"], strict=False)
@@ -769,12 +759,44 @@ class OffPolicyRunner:
                 "\n  ".join(mismatches),
             )
 
+    def _assert_cost_critic_shapes_load(self, saved_state: dict | None, path: str) -> None:
+        """Raise when a checkpoint cannot supply every cost-critic tensor this run needs.
+
+        ``strict=False`` above is deliberate -- checkpoints predating ``policy_cfg`` must keep
+        loading -- but it makes one failure mode invisible, and this is the one:
+
+        The dueling cost critic keeps the advantage stream under the attribute name ``network``,
+        so its state_dict keys are identical in name AND shape to a plain quantile critic's. A
+        pre-dueling checkpoint therefore loads the advantage stream byte-for-byte and leaves
+        ``value_network.*`` RANDOMLY INITIALIZED, with no exception and only a config-mismatch
+        warning. The resulting ``Q = V_random + A_old - mean_k A_old`` is off by a random level,
+        which is exactly the kind of wrong that reads as an algorithmic result.
+
+        Scoped to the cost critics on purpose: a general strict check would break the legacy
+        checkpoints ``strict=False`` exists for.
+        """
+        if not saved_state or not getattr(self.actor_critic, "cost_critics", None):
+            return
+        missing = sorted(
+            k
+            for k in self.actor_critic.state_dict()
+            if k.startswith(("cost_critics.", "cost_critic_targets.")) and k not in saved_state
+        )
+        if missing:
+            raise RuntimeError(
+                f"checkpoint {path} is missing {len(missing)} cost-critic tensor(s) this run needs, "
+                f"e.g. {missing[:3]}. Loading would leave them randomly initialized while the rest "
+                "of the cost critic loads cleanly -- a value function off by a random level, with "
+                "no visible symptom. Train this arm from scratch, or resume from a checkpoint with "
+                "a matching cost critic."
+            )
+
     def _assert_critic_cfg_applied(self) -> None:
         """Print the RESOLVED critic config and assert it matches the YAML.
 
         This exists because of a real, repeated failure mode in this repo: a config key that
         never reaches the constructor leaves the model silently at its default (see the
-        `n_step` note in config/safety_gymnasium_dmpo_costprobe.yaml). A run that reports
+        `n_step` note in config/experiments/dmpo/safety_gymnasium_dmpo_costprobe.yaml). A run that reports
         `n_quantiles=64` because the YAML said so is indistinguishable from one that got 64
         by default -- unless something checks. Permanent by design; it costs one block of
         output per run and turns a silent misconfiguration into a startup failure.
@@ -788,7 +810,23 @@ class OffPolicyRunner:
             cfg = self.policy_cfg.get(cfg_key) or {}
             critic = critics[0]
             resolved = []
-            for key in ("num_atoms", "v_min", "v_max", "n_quantiles", "kappa", "nonneg", "tqc_drop"):
+            for key in (
+                "num_atoms",
+                "v_min",
+                "v_max",
+                "n_quantiles",
+                "kappa",
+                "nonneg",
+                # `nonneg_fn` was missing from this tuple, so the A0-A3 squash-ablation arms ran
+                # with no assertion that the key reached the constructor -- exactly the silent
+                # default this block exists to catch. `dueling`/`backbone` are here from the
+                # start for the same reason; both critics carry them, so a config asking for
+                # `dueling: true` that built a plain critic raises instead of running.
+                "nonneg_fn",
+                "dueling",
+                "backbone",
+                "tqc_drop",
+            ):
                 if not hasattr(critic, key):
                     continue
                 actual = getattr(critic, key)

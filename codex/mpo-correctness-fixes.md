@@ -38,16 +38,16 @@ Two overlapping CPU batches passed:
 
 ```bash
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python -m pytest -q \
-  tests/test_mpo_correctness.py tests/test_mpo.py tests/test_mpo_dime.py \
-  tests/test_cvpo.py tests/test_algorithm_mro.py tests/test_mean_l2_penalty.py \
-  tests/test_fhdcmpo_dime.py tests/test_dueling_cost_critic.py tests/test_survival_horizons.py
+  tests/algorithms/test_mpo_correctness.py tests/algorithms/test_mpo.py tests/algorithms/test_mpo_dime.py \
+  tests/algorithms/test_cvpo.py tests/algorithms/test_algorithm_mro.py tests/algorithms/test_mean_l2_penalty.py \
+  tests/algorithms/test_fhdcmpo_dime.py tests/algorithms/test_dueling_cost_critic.py tests/test_survival_horizons.py
 # 191 passed before adding the two additional diffusion regression checks below.
 
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python -m pytest -q \
-  tests/test_mpo_dime.py tests/test_core_components.py tests/test_safe_sac_nstep.py \
-  tests/test_quantile_critic.py tests/test_truncation_bootstrap.py tests/test_offpolicy_diag.py \
-  tests/test_cvpo_per_state.py tests/test_fhdcmpo.py tests/test_fhdcmpo_per_state.py \
-  tests/test_fhdcmpo_td_lambda_fixed_point.py
+  tests/algorithms/test_mpo_dime.py tests/storage/test_core_components.py tests/algorithms/test_safe_sac_nstep.py \
+  tests/models/test_quantile_critic.py tests/runners/test_truncation_bootstrap.py tests/algorithms/test_offpolicy_diag.py \
+  tests/algorithms/test_cvpo_per_state.py tests/algorithms/test_fhdcmpo.py tests/algorithms/test_fhdcmpo_per_state.py \
+  tests/algorithms/test_fhdcmpo_td_lambda_fixed_point.py
 # 180 passed, including the additional diffusion backup/checkpoint checks.
 ```
 

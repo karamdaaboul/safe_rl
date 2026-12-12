@@ -6,7 +6,7 @@ front-end for the actor/critic trunks.*
 
 ## TL;DR
 
-New network `safe_rl/networks/map_encoder.py::MapAttentionEncoder` — a small
+New network `safe_rl/modules/map_encoder.py::MapAttentionEncoder` — a small
 zero-padded CNN over the height-scan grid + multi-head attention whose **query is
 a linear embedding of the proprioceptive state** (proprio-conditioned pooling),
 concatenated back with proprio. This replaces feeding the flattened scan straight
@@ -53,10 +53,10 @@ The encoder slices a **contiguous scan block** out of the flat obs.
 ## Wiring (what changed)
 
 - `MapAttentionEncoder` + `build_obs_encoder(encoder_type, num_obs, encoder_kwargs)`
-  factory, exported from `safe_rl/networks/__init__.py`.
+  factory, exported from `safe_rl/modules/__init__.py`.
 - `encoder_type`/`encoder_kwargs` added to `DeterministicActor`, `StochasticActor`
-  (`safe_rl/modules/actor.py`) and `StandardCritic`, `DistributionalCritic`
-  (`safe_rl/modules/critic.py`). Each builds the encoder, sizes its trunk to
+  (`safe_rl/models/actor.py`) and `StandardCritic`, `DistributionalCritic`
+  (`safe_rl/models/critic.py`). Each builds the encoder, sizes its trunk to
   `encoder.output_dim (+ num_actions for critics)`, and encodes obs in `forward`
   before the trunk. The two ONNX-export wrappers (`_Onnx*Actor`) include the
   encoder so exported policies match the eager path (MHA is ONNX-exportable).
@@ -69,7 +69,7 @@ The encoder slices a **contiguous scan block** out of the flat obs.
 - Attention adds compute; on heavy-CCD mjlab parkour the sim step dominates anyway.
 - Only `encoder_type: map_attention` exists; the factory is the extension point.
 
-Tests: `tests/test_map_encoder.py` (CPU) — encoder shapes/grad, both actors, both
+Tests: `tests/modules/test_map_encoder.py` (CPU) — encoder shapes/grad, both actors, both
 critics incl. mid-vector `scan_start`, default no-encoder path, and ONNX parity.
 Full suite: `pytest -q` passes except two **pre-existing** `safe_rl.env`
 legacy-alias import failures unrelated to this change.

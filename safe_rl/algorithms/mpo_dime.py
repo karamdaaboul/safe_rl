@@ -41,8 +41,8 @@ import torch
 import torch.nn as nn
 
 from safe_rl.algorithms.mpo import MPO, effective_sample_size, nonparametric_kl_from_weights
-from safe_rl.modules.mpo_dime_actor_critic import MPODIMEActorCritic
-from safe_rl.networks.dime.path_mle import path_logprob_and_kl, sde_rollout_with_traj
+from safe_rl.models.mpo_dime_actor_critic import MPODIMEActorCritic
+from safe_rl.modules.dime.path_mle import path_logprob_and_kl, sde_rollout_with_traj
 
 
 class MPODIME(MPO):

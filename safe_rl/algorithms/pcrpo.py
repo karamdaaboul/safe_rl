@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import copy
 from typing import Any, Dict, List, Optional, Tuple
 
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
 
-from safe_rl.modules import ActorCriticCost
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
 
 
@@ -90,6 +88,8 @@ class PCRPO:
         # Critic-only optimizer: actor is updated via natural-gradient steps.
         critic_params = list(self.policy.critic.parameters()) + list(self.policy.cost_critic.parameters())
         self.critic_optimizer = optim.Adam(critic_params, lr=learning_rate)
+        # The runner checkpoints `alg.optimizer`; the actor takes trust-region steps without one (as CPO).
+        self.optimizer = self.critic_optimizer
 
         # PPO-style hyperparameters retained for value-loss shape only.
         self.clip_param = clip_param
@@ -399,7 +399,7 @@ class PCRPO:
         return best_delta, best_improve
 
     # ------------------------------------------------------------------ main loop
-    def update(self, current_costs: Optional[List[float]] = None) -> Dict[str, float]:
+    def update(self, current_costs: Optional[List[float]] = None, iteration: Optional[int] = None) -> Dict[str, float]:
         mean_value_loss = 0.0
         mean_cost_value_loss = 0.0
         mean_reward_improve = 0.0

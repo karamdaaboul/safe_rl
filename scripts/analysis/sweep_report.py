@@ -18,7 +18,7 @@ column), so checkpoints are NOT portable between them.
 
 Usage:
     CUDA_VISIBLE_DEVICES=1 python scripts/analysis/sweep_report.py \
-        --manifest config/sweep/manifest.json --episodes 20
+        --manifest config/experiments/sweep/manifest.json --episodes 20
     python scripts/analysis/sweep_report.py --dry-run     # inventory only, no GPU, no rollouts
 """
 
@@ -44,7 +44,7 @@ LAST_N = 3  # "last-3 mean", as in the c2 vs baseline comparison
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--manifest", default="config/sweep/manifest.json")
+    ap.add_argument("--manifest", default="config/experiments/sweep/manifest.json")
     ap.add_argument("--out_json", default="logs/sweep/sweep_results.json")
     ap.add_argument("--out_dir", default="logs/sweep/report")
     ap.add_argument("--episodes", type=int, default=20)
@@ -121,7 +121,7 @@ def main() -> None:
     from boot_ema_report import evaluate_checkpoint
     from eval_safety_gymnasium import load_train_cfg, obs_shaping_env_kwargs, parse_cost_limits
 
-    from safe_rl.envs import make_env
+    from safe_rl.env import make_env
     from safe_rl.runners import OffPolicyRunner
 
     per_cell: dict[str, dict] = {}

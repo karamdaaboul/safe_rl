@@ -102,7 +102,7 @@ Every arm is evaluated in every mode it supports:
 squash internally — so any candidate handed to `evaluate_q` or to the environment must
 already be `tanh`-ed. Scoring or executing pre-tanh actions puts Q off its training
 support and sends `|a| > 1` to the env. (This was a real defect in the pre-V0
-evaluator; `tests/test_eval_protocol.py` guards against its return.)
+evaluator; `tests/utils/test_eval_protocol.py` guards against its return.)
 
 ---
 

@@ -14,7 +14,7 @@
   Seeds run sequentially per algorithm; algorithms run concurrently. GPU sharing means
   elapsed time is not a controlled algorithm-speed comparison.
 - Campaign: `logs/humanoid_four_algorithms_20260916/`; live report `comparison.md`.
-- Configs: `config/humanoid_comparison/`; frozen code/configs in campaign `source/`, `configs/`.
+- Configs: `config/experiments/humanoid_comparison/`; frozen code/configs in campaign `source/`, `configs/`.
 - Launcher: `scripts/queue/ant_comparison.py`, generalized with environment, config-dir,
   and algorithm-list arguments while preserving the Ant defaults.
 - GPU smoke: campaign `smoke.py` and `smoke.log`; short forced-timeout training,

@@ -1,0 +1,106 @@
+# FH-DCMPO with per-state multipliers. Derived from config/safety_gymnasium/fhdcmpo_per_state.yaml; runner rescaled for CRAX (codex/crax-benchmark.md).
+#   python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
+#       --num_envs 512 --device cuda:0 --config config/crax/fhdcmpo_per_state.yaml --cost_limits 25
+# 20000 iterations x 512 envs = 10.2M env steps; 2 updates of batch 2048 per iteration (replay ratio 8).
+algorithm:
+  class_name: FHDCMPOPerState
+  gamma: 0.99
+  tau: 0.005
+  actor_lr: 0.0003
+  critic_lr: 0.0003
+  cost_critic_lr: 0.0003
+  batch_size: 2048
+  num_updates_per_step: 2
+  max_grad_norm: 1.0
+  sample_action_num: 64
+  dual_constraint: 0.1
+  kl_mean_constraint: 0.01
+  kl_var_constraint: 0.0001
+  alpha_mean_scale: 1.0
+  alpha_var_scale: 100.0
+  alpha_mean_max: 8.0
+  alpha_var_max: 10.0
+  mstep_iteration_num: 5
+  cost_limits:
+  - 25.0
+  cost_horizon: 1000
+  qc_thres: 25.0
+  qc_thres_adapt: false
+  lambda_mode: per_state
+  dual_sweeps: 1
+  lambda_bisect_iters: 30
+  eta_bisect_iters: 30
+  eta_min: 0.001
+  eta_max: 1.0e4
+  solver_dtype: float32
+  per_state_eta: false
+  lambda_max: 4.0
+  lambda_max_mode: fixed
+  dstate_mode: beta
+  dstate_beta_mode: reachable
+  dstate_reachable_rho: 0.25
+  lambda_gate_mode: none
+  lambda_head_mode: 'off'
+  cost_n_step: 64
+  cost_td_lambda: 0.995
+  fh_risk_mode: mean
+  fh_alpha: 0.9
+  fh_kappa: 1.0
+  fh_kappa_warmup: 5000
+  fh_kappa_ramp: 15000
+policy:
+  class_name: SafeActorCritic
+  critic_type: quantile
+  cost_critic_type: quantile
+  num_costs: 1
+  actor_kwargs:
+    hidden_dims:
+    - 256
+    - 256
+    activation: relu
+    log_std_min: -20
+    log_std_max: 2
+  critic_kwargs:
+    n_quantiles: 64
+    kappa: 1.0
+    nonneg: false
+    tqc_drop: 0
+    network_kwargs:
+      hidden_dims:
+      - 256
+      - 256
+      activation: relu
+  cost_critic_kwargs:
+    n_quantiles: 64
+    kappa: 1.0
+    nonneg: true
+    tqc_drop: 0
+    network_kwargs:
+      hidden_dims:
+      - 256
+      - 256
+      activation: relu
+env:
+  kwargs:
+    horizon_feature: true
+    budget_feature: false
+runner:
+  num_steps_per_env: 1
+  max_iterations: 20000
+  max_size: 2000000
+  start_random_steps: 65536
+  update_after: 65536
+  update_every: 1
+  save_interval: 2500
+  empirical_normalization: false
+  n_step: 10
+  experiment_name: crax_fhdcmpo_per_state
+  run_name: ''
+  logger: wandb
+  wandb_project: safe_rl_crax
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+  log_interval: 200
+runner_class_name: OffPolicyRunner
+seed: 1

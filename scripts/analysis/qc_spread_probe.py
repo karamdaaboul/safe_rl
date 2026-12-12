@@ -27,7 +27,7 @@ Usage:
     CUDA_VISIBLE_DEVICES=1 python scripts/analysis/qc_spread_probe.py \
         --run_dir logs/safety_gymnasium/SafetyPointGoal1-v0/FHDCMPO/20260819_080249 \
         --rollouts logs/opd_probe/rollouts_20260819_080249_ep20.pt \
-        --config config/safety_gymnasium_fhdcmpo_a2_lag_cc4_60k.yaml
+        --config config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_a2_lag_cc4_60k.yaml
 """
 
 from __future__ import annotations
@@ -45,9 +45,9 @@ sys.path.insert(0, str(REPO / "scripts" / "eval"))
 
 from eval_safety_gymnasium import load_train_cfg  # noqa: E402
 
-from safe_rl.common.fh_cost import conservatism_statistic  # noqa: E402
-from safe_rl.common.per_state_dual import estep_weights, solve_eta  # noqa: E402
-from safe_rl.modules import SafeActorCritic  # noqa: E402
+from safe_rl.extensions.fh_cost import conservatism_statistic  # noqa: E402
+from safe_rl.extensions.per_state_dual import estep_weights, solve_eta  # noqa: E402
+from safe_rl.models import SafeActorCritic  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -84,8 +84,9 @@ def probe_checkpoint(pol, obs: torch.Tensor, n_act: int, alpha: float, eps_dual:
     q1, q2 = pol.evaluate_q(obs_exp, act_flat)
     q_r = torch.min(q1, q2).reshape(n_act, B)  # [N, B] -- exactly the E-step's reward signal
 
-    obs_n = pol.critic_obs_normalizer(obs_exp)
-    theta = torch.stack([c(obs_n, act_flat) for c in pol.cost_critics]).mean(0)  # [N*B, Nq]
+    # `cost_quantiles` takes RAW obs and does both normalizations itself; it also draws the
+    # dueling baseline, which a dueling cost critic requires and refuses to invent.
+    theta = pol.cost_quantiles(obs_exp, act_flat)  # [N*B, Nq]
     rho_mean = conservatism_statistic(theta, alpha, 0.0).reshape(n_act, B)  # kappa = 0 (a2 arm)
     rho_cvar = conservatism_statistic(theta, alpha, 1.0).reshape(n_act, B)  # kappa = 1 reference
 

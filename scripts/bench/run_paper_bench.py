@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-CONFIG_ROOT = REPO / "config" / "bench" / "paper"
+CONFIG_ROOT = REPO / "config" / "experiments" / "bench" / "paper"
 DEFAULT_OUT = REPO / "experiments" / "paper_bench"
 
 # Env steps per cell: 1024 envs x 128 steps x 381 iters. The report quotes this, not "50M".

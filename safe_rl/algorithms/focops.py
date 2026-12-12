@@ -5,7 +5,7 @@ import torch.nn as nn
 import torch.optim as optim
 from typing import List, Optional
 
-from safe_rl.modules import ActorCriticCost
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
 
 
@@ -190,7 +190,9 @@ class FOCOPS:
     def _kl_per_sample(self, old_mu, old_sigma, new_mu, new_sigma):
         """Per-sample analytic KL between two diagonal Gaussians, summed over action dim."""
         return torch.sum(
-            torch.log(new_sigma / old_sigma + 1.0e-5)
+            # exact log-ratio: an epsilon inside the log gives the loss a nonzero gradient at
+            # new == old, which Adam turns into a steady drift of the action std
+            torch.log(new_sigma) - torch.log(old_sigma)
             + (torch.square(old_sigma) + torch.square(old_mu - new_mu))
             / (2.0 * torch.square(new_sigma))
             - 0.5,
@@ -209,7 +211,7 @@ class FOCOPS:
                 current_costs[cost_idx] if current_costs is not None else 0.0
             )
 
-    def update(self, current_costs=None):
+    def update(self, current_costs=None, iteration=None):
         # Update Lagrange multipliers from the last rollout's episode-level costs.
         if current_costs is not None:
             self._update_lagrange_multipliers(current_costs)

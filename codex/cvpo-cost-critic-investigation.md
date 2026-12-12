@@ -396,15 +396,15 @@ mean** — the E-step has more to choose between, which is the opposite of the m
 
 | file | change |
 |---|---|
-| `safe_rl/modules/safe_sac_actor_critic.py` | `cost_critic_nonneg` arg + `_cost_head()` softplus, applied in `evaluate_cost_q` and `evaluate_cost_q_target`. Default off. |
+| `safe_rl/models/safe_sac_actor_critic.py` | `cost_critic_nonneg` arg + `_cost_head()` softplus, applied in `evaluate_cost_q` and `evaluate_cost_q_target`. Default off. |
 | `safe_rl/algorithms/cvpo.py` | `qc_scale_source` {"analytic","measured"}, `qc_scale_measured`, `qc_scale_probe` provenance; `_qc_scale_analytic` kept for comparison; `qc_scale` added to `get_penalty_info`; renamed `_qc_thres_analytic` -> `_qc_thres_initial` (it is no longer necessarily analytic). |
 | `scripts/train/train_safety_gymnasium.py` | one line: `n_step` added to the off-policy runner whitelist. It was being **silently dropped** — `n_step` under `algorithm:` is ignored, and the runner block was filtered. **This affected past work**: `safety_gymnasium_mpo_dist.yaml` has asked for `n_step: 3` since it was written, and the 2026-08-02 DMPO runs on this env all trained 1-step. Any Safety-Gymnasium off-policy run predating this fix used `n_step = 1` regardless of its config. |
-| `safe_rl/modules/safe_actor_critic.py` | `cost_critic_type` {"standard","distributional"} — C51 cost critic on a one-sided `[0, 50]` support (negative `Q_c` structurally impossible). Single-constraint only. |
+| `safe_rl/models/safe_actor_critic.py` | `cost_critic_type` {"standard","distributional"} — C51 cost critic on a one-sided `[0, 50]` support (negative `Q_c` structurally impossible). Single-constraint only. |
 | `safe_rl/algorithms/safe_sac.py` | `_update_cost_critic_distributional`: categorical cost backup. No entropy term, and no min-over-twins (understating cost is the *unsafe* direction). |
 | `safe_rl/algorithms/cvpo.py` | `cost_critic_passive`: pins `lambda` at 0 so `Q_c` trains as a pure observer and the E-step reduces to unconstrained MPO. `cost_constraint_mode` {"mean","cvar"} + `cvar_alpha`: constrain `CVaR_alpha(Z_c)` instead of `E[Z_c]` (needs a distributional cost critic). |
-| `safe_rl/modules/critic.py` | `DistributionalCritic.get_cdf / get_var / get_quantile / get_cvar` — exact CVaR and VaR from the categorical atoms, boundary atom split correctly. |
-| `config/safety_gymnasium_dmpo_costprobe.yaml` | DMPO + passive distributional cost critic. |
-| `tests/test_cvpo.py` | 8 tests: qc_scale analytic/measured/validation/does-not-enable-ratchet; the negative-output invariant it fixes; softplus clamps online and target; CVPO update still runs. 483 pass. |
+| `safe_rl/models/critic.py` | `DistributionalCritic.get_cdf / get_var / get_quantile / get_cvar` — exact CVaR and VaR from the categorical atoms, boundary atom split correctly. |
+| `config/experiments/dmpo/safety_gymnasium_dmpo_costprobe.yaml` | DMPO + passive distributional cost critic. |
+| `tests/algorithms/test_cvpo.py` | 8 tests: qc_scale analytic/measured/validation/does-not-enable-ratchet; the negative-output invariant it fixes; softplus clamps online and target; CVPO update still runs. 483 pass. |
 
 New configs: `safety_gymnasium_cvpo_{criticfix,qcscale,both,criticfix_lam1,criticfix_lam4,both_lam4}.yaml`.
 

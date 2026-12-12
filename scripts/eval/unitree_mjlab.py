@@ -29,7 +29,7 @@ _add_unitree_repo_to_path()
 
 import mjlab  # noqa: E402
 import mjlab.tasks  # noqa: E402,F401
-from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg  # noqa: E402
+from mjlab.envs import ManagerBasedRlEnvCfg  # noqa: E402
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, list_tasks  # noqa: E402
 from mjlab.tasks.tracking.mdp import MotionCommandCfg  # noqa: E402
 from mjlab.utils.torch import configure_torch_backends  # noqa: E402
@@ -49,17 +49,14 @@ except Exception as exc:  # noqa: BLE001
 import torch  # noqa: E402
 import yaml  # noqa: E402
 
-from safe_rl.envs import make_env  # noqa: E402
-from safe_rl.envs.mjlab_tasks import register_all as _register_safe_rl_mjlab_tasks  # noqa: E402
+from safe_rl.env import make_env  # noqa: E402
+from safe_rl.env.mjlab_tasks import register_all as _register_safe_rl_mjlab_tasks  # noqa: E402
 from safe_rl.runners import OffPolicyRunner, OnPolicyRunner  # noqa: E402
+from safe_rl.runners.registry import OFF_POLICY_ALGORITHMS  # noqa: E402
 from safe_rl.utils.eval_utils import filter_recordable, make_q_argmax_policy  # noqa: E402
 
 # safe_rl-owned mjlab task variants (e.g. Mjlab-Lift-Cube-Yam-Grasp).
 _register_safe_rl_mjlab_tasks()
-
-
-OFF_POLICY_ALGORITHMS = {"SAC", "TD3", "SafeSAC", "FastSAC", "FastTD3", "MPO", "CVPO"}
-
 
 
 def convert_mjlab_ppo_cfg(agent_cfg: Any) -> dict[str, Any]:

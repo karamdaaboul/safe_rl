@@ -26,7 +26,7 @@ Phases (cached to disk between them):
 Usage (defaults match the live a2_lag_cc4 run):
     CUDA_VISIBLE_DEVICES=1 python scripts/analysis/offpolicy_mismatch_probe.py \
         --run_dir logs/safety_gymnasium/SafetyPointGoal1-v0/FHDCMPO/20260819_080249 \
-        --config config/safety_gymnasium_fhdcmpo_a2_lag_cc4_60k.yaml --phase all
+        --config config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_a2_lag_cc4_60k.yaml --phase all
 """
 
 from __future__ import annotations
@@ -48,9 +48,9 @@ sys.path.insert(0, str(REPO / "scripts" / "eval"))
 
 from eval_safety_gymnasium import load_train_cfg, obs_shaping_env_kwargs, parse_cost_limits  # noqa: E402
 
-from safe_rl.common.fh_cost import quantile_cvar, quantile_var  # noqa: E402
-from safe_rl.envs import make_env  # noqa: E402
-from safe_rl.modules.critic import quantile_huber_loss  # noqa: E402
+from safe_rl.extensions.fh_cost import quantile_cvar, quantile_var  # noqa: E402
+from safe_rl.env import make_env  # noqa: E402
+from safe_rl.models.critic import quantile_huber_loss  # noqa: E402
 from safe_rl.runners import OffPolicyRunner  # noqa: E402
 from safe_rl.storage.replay_storage import ReplayStorage  # noqa: E402
 

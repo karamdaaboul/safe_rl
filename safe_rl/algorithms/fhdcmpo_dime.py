@@ -8,7 +8,7 @@ This is CLAUDE.md's M3 for the finite-horizon constrained method. It is almost e
   ``rho = E[Z_c] + kappa (CVaR_alpha[Z_c] - E[Z_c])`` in true episodic units.
 * :class:`~safe_rl.algorithms.mpo_dime.MPODIME` owns the **M-step**: a weighted path-space MLE
   under a path-space KL trust region, with the denoising chain rolled by
-  ``safe_rl.networks.dime``.
+  ``safe_rl.modules.dime``.
 
 The seam is ``_estep_weights``. ``MPODIME._update_actor_and_alpha`` samples ``N`` denoising paths
 per state, scores their final actions with the critics, and calls ``self._estep_weights(...)`` to

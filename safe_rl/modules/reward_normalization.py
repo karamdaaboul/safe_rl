@@ -3,7 +3,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
-from safe_rl.modules.normalizer import EmpiricalNormalization
+from safe_rl.modules.normalization import EmpiricalNormalization
 
 
 class RewardNormalization(nn.Module):

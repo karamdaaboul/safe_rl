@@ -74,7 +74,7 @@ def score(policy, obs_t: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Ten
     rep = obs_t.expand(actions.shape[0], -1)
     q1, q2 = policy.evaluate_q(rep, actions)
     q_r = torch.min(q1, q2).reshape(-1)
-    q_c = policy.cost_critics[0](rep, actions).mean(dim=-1).reshape(-1)
+    q_c = policy.cost_quantiles(rep, actions).mean(dim=-1).reshape(-1)
     return q_r, q_c
 
 

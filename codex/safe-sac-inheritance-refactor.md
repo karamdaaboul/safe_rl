@@ -43,7 +43,7 @@ impossible rather than accidentally absent.
 ## Validation
 
 - Full suite: **396 passed, 0 failed** (was 390 passed + 1 pre-existing `safe_rl.env` failure).
-- New regression tests in `tests/test_safe_sac_nstep.py`: inheritance contract, n-step
+- New regression tests in `tests/algorithms/test_safe_sac_nstep.py`: inheritance contract, n-step
   cost==reward aggregation equality, done-truncation, SafeSAC and CVPO end-to-end with
   n_step>1.
 

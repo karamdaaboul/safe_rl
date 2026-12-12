@@ -2,7 +2,7 @@
 
 *2026-07-23/24 (Claude Code), local box. One seed (1). 8 envs, UTD 0.5 (4 updates/iter),
 batch 256, cost limit 25 for the safe algos. Runs stopped at plateau, not at the full
-5M-step budget. Configs: `config/bench4/*.yaml`; logs/checkpoints: `logs/bench4/`;
+5M-step budget. Configs: `config/experiments/bench4/*.yaml`; logs/checkpoints: `logs/bench4/`;
 wandb offline runs in `wandb_logs/` (SAC=4lbyd0q0, SafeSAC=vr1pjlpu, MPO=csxb69eb
 synced; CVPO=hrs45mlc + final run unsynced).*
 

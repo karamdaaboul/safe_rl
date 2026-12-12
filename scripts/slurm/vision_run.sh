@@ -22,7 +22,7 @@ NUM_ENVS=${1:-16}
 MAX_ITERS=${2:-500}
 COST_LIMIT=${3:-25.0}
 ENV_ID=${4:-SafetyCarGoal1Vision-v0}
-CONFIG=${5:-config/safety_gymnasium_ppol_pid_vision.yaml}
+CONFIG=${5:-config/experiments/ppol_pid/safety_gymnasium_ppol_pid_vision.yaml}
 
 module --force purge
 module load Stages/2024 GCCcore/.12.3.0 Python/3.11.3

@@ -7,7 +7,7 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.distributions import Normal
 
-from safe_rl.modules import ActorCriticCost
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
 from safe_rl.utils import (
     conjugate_gradients,

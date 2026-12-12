@@ -30,7 +30,7 @@ command:
   - --env_id
   - SafetyCarGoal1-v0
   - --config
-  - config/safety_gymnasium_p3o_hlgauss.yaml
+  - config/experiments/p3o/safety_gymnasium_p3o_hlgauss.yaml
   - --cost_limits
   - "25.0"
   - ${args}

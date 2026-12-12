@@ -82,7 +82,7 @@ so PPOL_PID's additive reward-style bootstrap would be wrong here.
   targets at `(s_t, a_t)`; the runtime `ReachabilitySafetyFilter` ranks candidate actions
   by `Q_h` (least-restrictive: replace/blend only when `Q_h(s,a) > threshold`).
 
-**Unit-test anchor** (`tests/test_rcppo.py::test_reachability_backup_hand_computed`):
+**Unit-test anchor** (`tests/algorithms/test_rcppo.py::test_reachability_backup_hand_computed`):
 γ_h = 0.9, costs `[0,2,0,1]`, `last_v = 3` ⇒ targets `[2.2212, 2.468, 2.52, 2.8]`
 (t3 = 0.1·1 + 0.9·max(1,3) = 2.8; t2 = 0.9·2.8 = 2.52; t1 = 0.1·2 + 0.9·2.52 = 2.468;
 t0 = 0.9·2.468 = 2.2212). The backup math is provably correct.
@@ -393,14 +393,14 @@ clipped every episode — use an asymmetric clip (margin_min=−0.1). Corrected 
 
 - *Direction 1*: `SafetyHalfCheetahVelocity-v1`, B_highKi config (Ki=0.05) extended to
   500 iters → `logs/rcppo_vel/LONG_highKi/`.
-- *Direction 2 implemented*: `GeometricMarginWrapper` (`safe_rl/envs/geom_margin_wrapper.py`)
+- *Direction 2 implemented*: `GeometricMarginWrapper` (`safe_rl/env/wrappers/geom_margin_wrapper.py`)
   replaces the cost channel with the signed margin
   `h(s) = clip(d_safe − min_dist(agent, hazard centers), margin_min, ·)`
   (defaults d_safe=0.4 > hazard radius 0.2, margin_min=−0.4); train flag `--geom_margin`;
   `RCPPO(signed_margin=true)` skips the h≥0 clamp so the safe region keeps its gradient
   and `{V_h ≤ 0}` is meaningful. The true (unwrapped) episodic hazard cost stays
   comparable via `Episode/true_episode_cost` (wrapper → `final_info` → vec-env `log`).
-  Config: `config/safety_gymnasium_rcppo_geom.yaml` (ε=0.05, B_highKi PID gains).
+  Config: `config/experiments/rcppo/safety_gymnasium_rcppo_geom.yaml` (ε=0.05, B_highKi PID gains).
   Run: `SafetyPointGoal1-v0`, 500 iters → `logs/rcppo_geom/signed_dsafe0.4/`.
   First iters: E[V_h] starts ≈ −0.16 (signed, real dynamic range at last),
   true episodic cost ≈ 18–29 baseline.
@@ -455,7 +455,7 @@ which RAPC is an optional third formulation to compare, not a prerequisite.
 First multi-constraint, high-parallelism test of the validated recipe:
 `Unitree-G1-Nav-Obstacles-Safe-Collision` (hierarchical nav — high-level policy
 commands a frozen low-level walker), 4096 envs × 8 steps, 2000 iters (65.5M steps,
-~2h on the RTX PRO 4500). Config `config/unitree_g1_nav_obstacles_rcppo.yaml`:
+~2h on the RTX PRO 4500). Config `config/mjlab/unitree_g1_nav_obstacles_rcppo.yaml`:
 `scale_cost_advantage: true`, ε = [0.05, 0.1, 0.1] on E[V_h] for
 [fall, collision, velocity], PID [0.05, 0.5, 0.1], λ₀ = 0.001, λ_max = 100 (safety
 net only — no hand-cap needed, unlike the PPOL_PID series which required λ_max = 5).
@@ -496,7 +496,7 @@ as the soft constraint anyway.
 Net: **the two safety-critical constraints (fall, collision) are held at 4096-env
 scale with zero per-task tuning of the recipe**, reward stays positive, and no
 λ_max hand-cap was needed — the direct comparison being the PPOL_PID tuning
-history in `config/unitree_g1_nav_obstacles_ppol_pid.yaml` (windup, face-plant
+history in `config/mjlab/unitree_g1_nav_obstacles_ppol_pid.yaml` (windup, face-plant
 gaming, Ki throttled to 0.003). Video verification of the final policy: see
 `logs/g1_nav_rcppo/videos/`.
 

@@ -2,7 +2,7 @@
 """Prove that a concurrent edit to REPPOActorCritic is a no-op at action_scale=1.0.
 
 Reproduces the evidence in PROVENANCE.md. Loads the frozen version of
-``safe_rl/modules/reppo_actor_critic.py`` from a given commit alongside the working-tree
+``safe_rl/models/reppo_actor_critic.py`` from a given commit alongside the working-tree
 version, forces identical weights, and compares every action-producing call path
 bitwise under fixed RNG seeds.
 
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import torch
 
-from safe_rl.modules.reppo_actor_critic import REPPOActorCritic as NEW
+from safe_rl.models.reppo_actor_critic import REPPOActorCritic as NEW
 
 KW = dict(
     num_actor_obs=6, num_critic_obs=9, num_actions=4, actor_type="stochastic",
@@ -37,7 +37,7 @@ def main() -> int:
     args = ap.parse_args()
 
     src = subprocess.run(
-        ["git", "show", f"{args.ref}:safe_rl/modules/reppo_actor_critic.py"],
+        ["git", "show", f"{args.ref}:safe_rl/models/reppo_actor_critic.py"],
         capture_output=True, text=True, check=True,
     ).stdout
     with tempfile.TemporaryDirectory() as td:

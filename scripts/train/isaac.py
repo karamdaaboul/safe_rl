@@ -16,7 +16,7 @@ Usage:
     python scripts/train/isaac.py --task Isaac-Velocity-Flat-H1-v0 --num_envs 4096
     
     # With wandb sweep
-    wandb sweep sweeps/ppo_sweep.yaml
+    wandb sweep sweeps/safe_ppo_sweep.yaml
     wandb agent SWEEP_ID
 """
 
@@ -28,7 +28,6 @@ import sys
 import copy
 import yaml
 from typing import Dict, Any
-from pathlib import Path
 from datetime import datetime
 
 # Add unitree_rl_lab to path if needed
@@ -126,7 +125,7 @@ parser.add_argument("--feet_air_time_weight", type=float, help="Feet air time re
 parser.add_argument("--air_time_variance_weight", type=float, help="Air time variance penalty weight")
 
 # Configuration file (fallback)
-parser.add_argument("--config", type=str, default="config/dummy_config.yaml", help="Path to config file")
+parser.add_argument("--config", type=str, default="config/safety_gymnasium/ppo.yaml", help="Path to config file")
 
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
@@ -145,10 +144,6 @@ sys.argv = [sys.argv[0]] + hydra_args
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
-"""Check for minimum supported RSL-RL version."""
-import importlib.metadata as metadata
-import platform
-from packaging import version
 
 import gymnasium as gym
 import torch
@@ -169,11 +164,8 @@ from isaaclab.utils.dict import print_dict
 from isaaclab.utils.io import dump_pickle, dump_yaml
 from isaaclab_tasks.utils import get_checkpoint_path
 from isaaclab_tasks.utils.hydra import hydra_task_config
-from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 from unitree_lab.envs import ManagerBasedSafeRLEnvCfg
-import unitree_rl_lab.tasks  # noqa: F401
 from isaaclab.envs import (
-    DirectMARLEnv,
     ManagerBasedRLEnvCfg
 )
 from unitree_rl_lab.utils.export_deploy_cfg import export_deploy_cfg

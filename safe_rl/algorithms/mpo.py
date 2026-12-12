@@ -12,7 +12,7 @@ from scipy.optimize import brentq
 from scipy.special import softmax, xlogy
 
 from safe_rl.algorithms.sac import SAC
-from safe_rl.modules.sac_actor_critic import SACActorCritic
+from safe_rl.models.sac_actor_critic import SACActorCritic
 
 
 def nonparametric_kl_from_weights(weights: torch.Tensor) -> torch.Tensor:
@@ -256,7 +256,6 @@ class MPO(SAC):
         next_critic_obs: torch.Tensor,
         bootstrap: torch.Tensor | None = None,
         effective_n_steps: torch.Tensor | None = None,
-        survival_discount: torch.Tensor | None = None,
     ) -> float:
         """Categorical policy evaluation of Q^pi.
 
@@ -266,7 +265,7 @@ class MPO(SAC):
         rewards = rewards.squeeze(-1)
         bootstrap_mask = self._bootstrap_mask(dones, bootstrap).squeeze(-1)
         # Must be gamma**n, not gamma: a bare gamma at n_step=10 cost 14.3 -> 2.9 reward.
-        discount = self._bootstrap_discount(effective_n_steps, survival_discount)
+        discount = self._bootstrap_discount(effective_n_steps)
         if isinstance(discount, torch.Tensor):
             discount = discount.reshape(-1)
         c1, c2 = self.policy.critic_1, self.policy.critic_2

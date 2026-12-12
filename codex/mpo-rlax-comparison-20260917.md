@@ -84,7 +84,7 @@ Reproduce:
 
 ```bash
 PYTHONPATH=. /home/human/venvs/agx_plain/bin/python logs/mpo_rlax_review_20260917/compare.py
-/home/human/venvs/agx_plain/bin/python -m pytest -q tests/test_mpo.py tests/test_mpo_correctness.py tests/test_mpo_critic_action_samples.py
+/home/human/venvs/agx_plain/bin/python -m pytest -q tests/algorithms/test_mpo.py tests/algorithms/test_mpo_correctness.py tests/algorithms/test_mpo_critic_action_samples.py
 ```
 
 Existing focused tests: **62 passed**, 14 PyTorch deprecation warnings.

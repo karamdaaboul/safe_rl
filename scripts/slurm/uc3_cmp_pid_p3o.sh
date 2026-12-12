@@ -52,7 +52,7 @@ for spec in "ppol_pid 2" "ppol_pid 3" "p3o 1" "p3o 2" "p3o 3"; do
       --env_id SafetyPointGoal1-v0 \
       --num_envs 64 \
       --num_steps_per_env 512 \
-      --config "config/safety_gymnasium_${alg}.yaml" \
+      --config "config/safety_gymnasium/${alg}.yaml" \
       --cost_limits 25.0 \
       --max_iterations 500 \
       --seed "$seed" \

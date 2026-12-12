@@ -119,7 +119,7 @@ pathwise and has no advantages.
 
 ## Verification status
 
-`tests/test_reppo.py` 22 passed (including a legacy-checkpoint remap test, a
+`tests/algorithms/test_reppo.py` 22 passed (including a legacy-checkpoint remap test, a
 no-target-networks test, and a privileged-critic-obs test); `tests/test_config_resolution.py`
 486 passed across all 56 REPPO configs after stripping the removed keys. **The full suite
 has not been run to completion yet.**
@@ -137,7 +137,7 @@ reproducible** from those files.
 `REPPOActorCritic` was rewritten to mirror the reference's object graph: an actor, a
 single critic, and two `EmpiricalNormalization` instances — nothing else. Actor
 construction, the observation normalizers, and the squashed action distribution moved
-to `safe_rl/modules/stochastic_actor_critic_base.py` (`StochasticActorCriticBase`),
+to `safe_rl/models/stochastic_actor_critic_base.py` (`StochasticActorCriticBase`),
 which deliberately owns **no** critic: REPPO needs one and SAC needs twin+targets, and
 forcing a common layout would misrepresent both.
 
@@ -145,5 +145,5 @@ forcing a common layout would misrepresent both.
 (a separate instance with its own statistics), and normalization on every Q path are
 all preserved — `critic_target` (the polyak network) was removed, `critic_obs` was not.
 
-Status: `tests/test_reppo.py` 22 passed, `tests/test_config_resolution.py` 486 passed.
+Status: `tests/algorithms/test_reppo.py` 22 passed, `tests/test_config_resolution.py` 486 passed.
 Full suite not yet re-run. `SACActorCritic` does **not** yet inherit from the base.

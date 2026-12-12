@@ -8,8 +8,12 @@ helps — only that it runs and that the shaping is genuinely active.*
 
 > **2026-10-13: both arms removed.** `VTMPO` (`vt_mpo.py`) and `FHDCMPOSurv` (`fhdcmpo_surv.py`) and
 > their configs were deleted as unused; recover them from commit `593b03e`. The shared plumbing
-> (`safe_rl/common/continuation.py`, `ReplayStorage.survival_lambda`, `survival_discount` in
+> (`safe_rl/extensions/continuation.py`, `ReplayStorage.survival_lambda`, `survival_discount` in
 > SAC/MPO, `tests/test_survival_horizons.py`) was kept.
+
+> **2026-10-29 cleanup:** removed that remaining shared plumbing and its feature-specific tests.
+> No current algorithm or config enables survival shaping. The implementation remains recoverable
+> from commit `92a1067`; standard n-step reward and cost aggregation remain supported.
 
 Related: [[fh-cost-target-and-duals]] (the measurements that motivated this),
 [[cvpo-cost-critic-investigation]], [[cvpo-per-state-lambda]], [[cvpo-negative-result]].
@@ -74,7 +78,7 @@ limit of 25 stay directly comparable with every earlier arm.
 
 Almost all of it is two existing mechanisms, not new machinery.
 
-**`safe_rl/common/continuation.py`** — `exponential_continuation` (the paper's Safety-Gymnasium
+**`safe_rl/extensions/continuation.py`** — `exponential_continuation` (the paper's Safety-Gymnasium
 mapping), `cat_continuation` (its normalised/saturating variant, for later multi-constraint work),
 and `continuation_scale_at`, a linear schedule deliberately mirroring `fh_cost.kappa_at`.
 

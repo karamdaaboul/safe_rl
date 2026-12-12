@@ -7,35 +7,10 @@ from typing import Any, Dict
 import torch
 import yaml
 
-from safe_rl.common.tail_eval import episode_cost_stats, format_summary, write_episode_csv
-from safe_rl.envs import make_env
+from safe_rl.utils.tail_eval import episode_cost_stats, format_summary, write_episode_csv
+from safe_rl.env import make_env
 from safe_rl.runners import OffPolicyRunner, OnPolicyRunner
-
-# Algorithms driven by OffPolicyRunner. Routing these through OnPolicyRunner raises
-# "Training type not found", which is what evaluating an MPO/CVPO checkpoint used to hit.
-#
-# DERIVED, not hand-listed. The hand-maintained set silently went stale three times over
-# (FHDCMPOPerState, FHDCMPODIME, MPODIME were all missing), and the failure mode is a crash at the
-# END of a multi-hour training run, when the launcher gets to its evaluation step. Every
-# MPO/CVPO-lineage algorithm subclasses SAC, so membership is a property of the class hierarchy
-# and can be read off it; only the standalone off-policy implementations that do NOT derive from
-# SAC still need naming.
-_OFF_POLICY_NOT_SAC_DERIVED = {"TD3", "FastSAC", "FastTD3"}
-
-
-def _off_policy_algorithms() -> set:
-    import safe_rl.algorithms as _algs
-    from safe_rl.algorithms.sac import SAC as _SAC
-
-    derived = {
-        name
-        for name in getattr(_algs, "__all__", [])
-        if isinstance(getattr(_algs, name, None), type) and issubclass(getattr(_algs, name), _SAC)
-    }
-    return derived | _OFF_POLICY_NOT_SAC_DERIVED
-
-
-OFF_POLICY_ALGORITHMS = _off_policy_algorithms()
+from safe_rl.runners.registry import OFF_POLICY_ALGORITHMS
 
 
 def obs_shaping_env_kwargs(env_cfg: Dict[str, Any], config_path: str) -> Dict[str, Any]:
@@ -140,7 +115,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate Safe-RL agents on Safety-Gymnasium environments.")
     parser.add_argument("--env_id", type=str, required=True, help="Safety-Gymnasium env id (e.g. SafetyCarGoal1-v0).")
     parser.add_argument("--num_envs", type=int, default=8, help="Number of vectorized environments.")
-    parser.add_argument("--config", type=str, default="config/dummy_config.yaml", help="Path to training config.")
+    parser.add_argument("--config", type=str, default="config/safety_gymnasium/ppo.yaml", help="Path to training config.")
     parser.add_argument("--device", type=str, default="cpu", help="Torch device for evaluation.")
     parser.add_argument("--checkpoint", type=str, required=True, help="Path to model checkpoint (.pt).")
     parser.add_argument("--episodes", type=int, default=10, help="Number of episodes to evaluate.")
@@ -289,7 +264,7 @@ def main() -> None:
 
     cbf_filter = None
     if args.cbf:
-        from safe_rl.cbf import SafetyGymnasiumCBFFilter
+        from safe_rl.extensions import SafetyGymnasiumCBFFilter
 
         cbf_filter = SafetyGymnasiumCBFFilter(
             alpha=args.cbf_alpha, d_min=args.cbf_d_min, v_scale=args.cbf_v_scale,
@@ -304,8 +279,15 @@ def main() -> None:
     # Evaluation only needs the policy, but the off-policy runner allocates the full replay
     # buffer at construction -- ~8GB at the default 1M, enough to OOM the box beside a
     # training run. Shrink it; nothing here ever stores a transition.
+    # The storage still validates that a whole n-step window fits per env, so size it from the env
+    # count and the longest window (reward n_step, cost_n_step) rather than a fixed 1000.
     if "runner" in train_cfg:
-        train_cfg["runner"]["max_size"] = 1000
+        window = max(
+            int(train_cfg["runner"].get("n_step", 1) or 1),
+            int(train_cfg.get("algorithm", {}).get("n_step", 1) or 1),  # storage-native n-step (SAC family)
+            int(train_cfg.get("algorithm", {}).get("cost_n_step", 1) or 1),
+        )
+        train_cfg["runner"]["max_size"] = max(1000, 2 * window * env.num_envs)
     runner_cls = OffPolicyRunner if alg_name in OFF_POLICY_ALGORITHMS else OnPolicyRunner
     if runner_cls is OffPolicyRunner:
         print(f"[INFO] Using OffPolicyRunner for algorithm: {alg_name}")
@@ -329,7 +311,7 @@ def main() -> None:
 
     reach_filter = None
     if args.reach_filter:
-        from safe_rl.filters import ReachabilitySafetyFilter
+        from safe_rl.extensions import ReachabilitySafetyFilter
 
         reach_filter = ReachabilitySafetyFilter(
             policy=runner.alg.policy,

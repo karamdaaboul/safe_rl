@@ -6,7 +6,7 @@
 ## 0. Provenance — I edited NONE of your code
 
 I did **not** modify a single tracked file in your repo. No changes to
-`safe_rl/algorithms/cvpo.py`, `config/safety_gymnasium_cvpo.yaml`, or anything under
+`safe_rl/algorithms/cvpo.py`, `config/safety_gymnasium/cvpo.yaml`, or anything under
 `safe_rl/`, `scripts/`, `config/`. Everything I did is **run-configuration** (CLI flag
 overrides) on the *external* FSRL library, plus a few helper scripts under `logs/m0_fixA/`.
 

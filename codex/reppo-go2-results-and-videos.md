@@ -132,12 +132,12 @@ Also on disk: `videos/clean_v32_5seed/` (2/5 survive — the falls are visible).
 ```bash
 # the arm
 python scripts/train/unitree_mjlab.py --env_id Unitree-Go2-Flat --num_envs 4096 \
-  --config config/mjlab_go2_reppo_v34_lasttrunc.yaml --gpu_ids 0 --seed 1 --max_iterations 200
+  --config config/experiments/reppo/mjlab_go2_reppo_v34_lasttrunc.yaml --gpu_ids 0 --seed 1 --max_iterations 200
 
 # the controlled comparison (identical commands across policies)
 SC="150:1.0,0,0;150:0,0,1.0;150:-0.6,0,0;150:0,0.6,0;150:1.5,0,0;150:1.0,0,-1.0;100:0,0,0"
 python scripts/eval/unitree_mjlab.py --env_id Unitree-Go2-Flat \
-  --config config/mjlab_go2_reppo_v34_lasttrunc.yaml --checkpoint <ckpt> \
+  --config config/experiments/reppo/mjlab_go2_reppo_v34_lasttrunc.yaml --checkpoint <ckpt> \
   --num_envs 1 --episodes 1 --seed 21 --headless --device cuda:0 --cmd_script "$SC"
 
 # add --video --video_res 720p --video_dir <dir> to record it

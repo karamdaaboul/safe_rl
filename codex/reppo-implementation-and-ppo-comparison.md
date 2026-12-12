@@ -79,11 +79,11 @@ Three properties matter for everything below:
 | Component | File | Key symbol |
 |---|---|---|
 | Algorithm | `safe_rl/algorithms/reppo.py` | `class REPPO` (`:15`) |
-| Policy wrapper | `safe_rl/modules/reppo_actor_critic.py` | `REPPOActorCritic` (`:15`) |
-| Actor | `safe_rl/modules/actor.py` | `StochasticActor` (`:203`) |
-| Critic (reference-shaped) | `safe_rl/modules/critic.py` | `ReferenceREPPOCritic` (`:290`) |
-| Critic (alternative) | `safe_rl/modules/critic.py` | `DistributionalCritic` (`:391`) |
-| Obs normalizer | `safe_rl/modules/normalizer.py` | `EmpiricalNormalization` |
+| Policy wrapper | `safe_rl/models/reppo_actor_critic.py` | `REPPOActorCritic` (`:15`) |
+| Actor | `safe_rl/models/actor.py` | `StochasticActor` (`:203`) |
+| Critic (reference-shaped) | `safe_rl/models/critic.py` | `ReferenceREPPOCritic` (`:290`) |
+| Critic (alternative) | `safe_rl/models/critic.py` | `DistributionalCritic` (`:391`) |
+| Obs normalizer | `safe_rl/modules/normalization.py` | `EmpiricalNormalization` |
 | Storage | `safe_rl/storage/rollout_storage.py` | `RolloutStorage(store_next_obs=True)` |
 | Driver | `safe_rl/runners/on_policy_runner.py` | `OnPolicyRunner` |
 | Configs | `config/mjlab_{ant,go2,humanoid}_reppo_v*.yaml` | |
@@ -112,7 +112,7 @@ Three properties matter for everything below:
    `ent_bonus = -gamma * alpha * logp'`.
 5. **Termination vs truncation**: `dones = terminated OR truncated`;
    `infos["time_outs"]` carries truncation separately
-   (`safe_rl/envs/mjlab_vec_env.py:83`).
+   (`safe_rl/env/mjlab_vec_env.py:83`).
 
 **Known gap:** no env wrapper in this repo forwards `infos["final_observation"]`,
 so on a truncated step the Q-bootstrap uses the auto-reset observation. The step is
@@ -230,7 +230,7 @@ exceeds the bound. One dual step per minibatch = **512 per iteration**.
 
 Four residual differences from the authors' torch trainer, each now a config flag
 defaulting to the historical behaviour. All four are on in
-`config/mjlab_go2_reppo_v28_refparity.yaml`.
+`config/experiments/reppo/mjlab_go2_reppo_v28_refparity.yaml`.
 
 | flag | default (ours) | reference | what it changes |
 |---|---|---|---|
@@ -361,11 +361,11 @@ Secondary: budget-match to PPO's 200M steps before drawing final conclusions.
 ```bash
 # train (39.3M steps, ~1h on one GPU)
 python scripts/train/unitree_mjlab.py --env_id Unitree-Go2-Flat --num_envs 1024 \
-  --config config/mjlab_go2_reppo_v28_refparity.yaml --gpu_ids 0 --seed 1
+  --config config/experiments/reppo/mjlab_go2_reppo_v28_refparity.yaml --gpu_ids 0 --seed 1
 
 # per-step tracking error, seeded single-env (THE metric)
 python scripts/eval/unitree_mjlab.py --env_id Unitree-Go2-Flat \
-  --config config/mjlab_go2_reppo_v28_refparity.yaml --checkpoint <ckpt> \
+  --config config/experiments/reppo/mjlab_go2_reppo_v28_refparity.yaml --checkpoint <ckpt> \
   --num_envs 1 --episodes 1 --seed 7 --headless --device cuda:0
 
 # behavioural trace

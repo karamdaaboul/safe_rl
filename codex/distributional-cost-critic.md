@@ -55,7 +55,7 @@ smoothing *is* HL-Gauss with small σ — there is no reason to keep a separate 
 
 ## Integration checklist (what made HL-Gauss work here)
 
-- **Critic class**: `HLGaussCostCritic` (`safe_rl/modules/critic.py`), selected via
+- **Critic class**: `HLGaussCostCritic` (`safe_rl/models/critic.py`), selected via
   `policy.cost_critic_kwargs.loss_type: hlgauss`; P3O branches on
   `policy.is_distributional_cost_critic` (`actor_critic.py`, `p3o.py`).
 - **Decode with `expected_value`** (mean of softmax over bin centers) and feed that scalar into
@@ -84,8 +84,8 @@ smoothing *is* HL-Gauss with small σ — there is no reason to keep a separate 
 - Evidence: 2 seeds × 3 variants × 400 iters, one env (SafetyCarGoal2-v0), local GPU. Consistent
   with the literature but confirm with a JUWELS multi-seed sweep before hard conclusions
   (template: `sweeps/p3o_hlgauss_sweep.yaml`).
-- The categorical path (`CategoricalCostCritic`, `config/safety_gymnasium_p3o_categorical.yaml`,
-  unit tests in `tests/test_core_components.py`) is kept as a correct, tested ablation baseline —
+- The categorical path (`CategoricalCostCritic`, `config/experiments/p3o/safety_gymnasium_p3o_categorical.yaml`,
+  unit tests in `tests/storage/test_core_components.py`) is kept as a correct, tested ablation baseline —
   recommended for comparisons only, not for actual training.
 - Raw run logs + probe scripts lived in the session scratchpad (`runlogs/p3o_{mse_baseline,
   hlgauss,categorical}{,_s2}.log`, `fit_test_gpu.py`, `noise_probe.py`, `bias_probe.py`);
@@ -141,7 +141,7 @@ that reaches goals *and* stays safe requires one of:
    path that threads between hazards — moving the frontier, not sliding along it. Push to JUWELS.
 2. **Runtime shielding instead of penalties** — let a reward-greedy policy chase goals while a
    safety filter blocks hazard-entering actions at execution time. The repo already has these:
-   `safe_rl/cbf/cbf_filter.py`, the reachability filter (`safe_rl/filters/`, `--reach_filter` in the
+   `safe_rl/extensions/cbf_filter.py`, the reachability filter (`safe_rl/extensions/`, `--reach_filter` in the
    evaluator), `simplex_rta_wrapper`. This *decouples* task skill from safety and is the right tool
    when penalties just produce timidity — which is exactly what we observe here.
 3. **Accept and state the trade-off** explicitly (e.g. cost limit 25 on SafetyCarGoal2 with this
@@ -170,5 +170,5 @@ that reaches goals *and* stays safe requires one of:
 - Single seed per variant, one env, local GPU; even 50-ep seed-0 numbers are one point in a
   high-variance task distribution. No number here is a safety certificate. Confirm on JUWELS
   (multi-seed × many episodes) before any hard claim. Template: `sweeps/p3o_hlgauss_sweep.yaml`.
-- Overnight-run configs: `config/overnight/`; checkpoints: `logs/overnight/<variant>_s1/`.
+- Overnight-run configs: `config/experiments/overnight/`; checkpoints: `logs/overnight/<variant>_s1/`.
 - Goal-counting script: session scratchpad `count_goals.py` (detects per-step reward spike ≥ 0.9).

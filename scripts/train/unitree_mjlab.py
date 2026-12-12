@@ -4,7 +4,7 @@ import argparse
 import logging
 import os
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,8 +32,7 @@ _add_unitree_repo_to_path()
 # first, it pins the host's older libstdc++ and later mjlab imports fail.
 import mjlab  # noqa: E402
 import mjlab.tasks  # noqa: E402,F401
-import tyro  # noqa: E402
-from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg  # noqa: E402
+from mjlab.envs import ManagerBasedRlEnvCfg  # noqa: E402
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, list_tasks  # noqa: E402
 from mjlab.tasks.tracking.mdp import MotionCommandCfg  # noqa: E402
 from mjlab.utils.gpu import select_gpus  # noqa: E402
@@ -58,16 +57,13 @@ except Exception as exc:  # noqa: BLE001
 import torch  # noqa: E402
 import yaml  # noqa: E402
 
-from safe_rl.envs import make_env  # noqa: E402
-from safe_rl.envs.mjlab_tasks import register_all as _register_safe_rl_mjlab_tasks  # noqa: E402
+from safe_rl.env import make_env  # noqa: E402
+from safe_rl.env.mjlab_tasks import register_all as _register_safe_rl_mjlab_tasks  # noqa: E402
 from safe_rl.runners import OffPolicyRunner, OnPolicyRunner  # noqa: E402
+from safe_rl.runners.registry import OFF_POLICY_ALGORITHMS  # noqa: E402
 
 # safe_rl-owned mjlab task variants (e.g. Mjlab-Lift-Cube-Yam-Grasp).
 _register_safe_rl_mjlab_tasks()
-
-
-OFF_POLICY_ALGORITHMS = {"SAC", "TD3", "SafeSAC", "FastSAC", "FastTD3", "MPO", "CVPO"}
-ON_POLICY_ALGORITHMS = {"PPO", "P3O", "PPOL_PID", "RCPPO", "CUP", "REPPO", "Distillation"}
 
 
 @dataclass
@@ -418,7 +414,7 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
         with open(args.config, encoding="utf-8") as clf_file:
             clf_cfg = (yaml.safe_load(clf_file) or {}).get("clf")
     if clf_cfg is not None:
-        from safe_rl.envs import CLFRewardWrapper
+        from safe_rl.env import CLFRewardWrapper
 
         if rank == 0:
             print(f"[INFO] Wrapping env with CLFRewardWrapper (outputs={clf_cfg.get('outputs', 'default')})")
@@ -469,7 +465,6 @@ def run_train(task_id: str, args: argparse.Namespace, log_dir: Path) -> None:
 
 
 def launch_training(task_id: str, args: argparse.Namespace) -> None:
-    env_cfg = load_env_cfg(task_id)
     agent_cfg = load_rl_cfg(task_id)
     if args.experiment_name is not None:
         agent_cfg.experiment_name = args.experiment_name

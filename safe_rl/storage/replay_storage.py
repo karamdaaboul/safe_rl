@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import os
 import warnings
-from typing import Callable, Generator
+from typing import Callable
 
 import torch
-
-from safe_rl.common.continuation import exponential_continuation
 
 # Pool identifiers for hazard-stratified replay. A stored slot belongs to exactly one.
 SAFE = 0
@@ -99,11 +97,6 @@ class ReplayStorage:
         self.gamma = float(gamma)
         self.cost_gamma = self.gamma if cost_gamma is None else float(cost_gamma)
         self.cost_n_step = self.n_step if cost_n_step is None else max(1, int(cost_n_step))
-        # Stochastic-decision-horizon shaping (arXiv:2602.04599). None = OFF, and the reward
-        # aggregation stays bit-identical to the scalar-gamma path. The algorithm sets this each
-        # update from its schedule, which is why it is a mutable attribute rather than a ctor arg:
-        # the scale ramps during training and every sample must use the CURRENT value.
-        self.survival_lambda: float | None = None
         self.cost_window_extras = bool(cost_window_extras)
         # Every window the sampler must not run off the end of: the longer of the two.
         self.window_len = max(self.n_step, self.cost_n_step)
@@ -561,41 +554,13 @@ class ReplayStorage:
         effective_n_steps = (first_done + 1).unsqueeze(-1).to(torch.long)
         final_t = window_t.gather(1, first_done.unsqueeze(-1)).squeeze(-1)  # [B]
 
-        # Per-step costs over the same window, needed by BOTH the cost aggregation below and the
-        # survival shaping. Gathered once here rather than twice.
+        # Per-step costs over the same window as the reward return.
         all_costs = None
         if "costs" in self._data:
             costs2d = view2d(self._data["costs"])  # [T, E, C]
             all_costs = costs2d[window_t, e_exp]  # [B, n, C]
 
-        survival_discount = None
-        if self.survival_lambda is None:
-            n_step_rewards = (all_rewards * done_masks * discounts.view(1, -1)).sum(dim=-1, keepdim=True)
-        else:
-            # Stochastic decision horizons (arXiv:2602.04599): a continuation probability
-            # alpha(s,a) shapes reward and discount as r~ = alpha r, gamma~ = gamma alpha, so the
-            # n-step return becomes sum_k u_k r~_k with u_k = prod_{j<k} gamma~_j.
-            #
-            # Computed HERE, at sample time, and NOT precomputed at rollout time as the paper does.
-            # `survival_lambda` is scheduled during training, and this buffer holds up to 1M
-            # transitions -- baking alpha in at insertion would make every replayed sample carry a
-            # stale scale. Reading the stored per-step costs each time uses the live one. Do not
-            # "optimise" this back into the rollout path.
-            if all_costs is None:
-                raise RuntimeError(
-                    "survival shaping needs per-step costs, but this buffer stores none. "
-                    "The algorithm must be a safe-RL one (it must call store_transition with `cost`)."
-                )
-            alpha = exponential_continuation(all_costs, self.survival_lambda)  # [B, n]
-            gamma_tilde = self.gamma * alpha  # [B, n]
-            # inclusive prod_{j<=k}; exclusive u_k = prod_{j<k} with u_0 = 1
-            ubar = torch.cumprod(gamma_tilde, dim=-1)
-            u = torch.cat([torch.ones_like(ubar[..., :1]), ubar[..., :-1]], dim=-1)
-            n_step_rewards = (all_rewards * done_masks * u * alpha).sum(dim=-1, keepdim=True)
-            # The bootstrap factor at the (possibly truncated) horizon: prod_{j<n_eff} gamma~_j.
-            # [B, 1] and NOT [B]: the standard-critic target multiplies [batch, 1] tensors, where a
-            # [batch] discount would broadcast to [batch, batch] instead of failing loudly.
-            survival_discount = ubar.gather(1, first_done.unsqueeze(-1))
+        n_step_rewards = (all_rewards * done_masks * discounts.view(1, -1)).sum(dim=-1, keepdim=True)
 
         # Aggregate costs over the same window as rewards (safe RL): the cost
         # Bellman backup must see the n-step discounted cost sum, not the 1-step
@@ -626,8 +591,6 @@ class ReplayStorage:
             batch[name] = self._process_undo(name, value.clone())
 
         batch["effective_n_steps"] = effective_n_steps
-        if survival_discount is not None:
-            batch["survival_discount"] = survival_discount
 
         if self.cost_n_step > n and "costs" in self._data:
             batch.update(self._gather_cost_window(t_idx, e_idx, per_env_len, view2d))
@@ -897,21 +860,6 @@ class ReplayStorage:
     def last_stratified_info(self) -> dict[str, float]:
         """Composition metrics for the most recent stratified batch (empty if none)."""
         return self._last_stratified_info
-
-    def batch_generator(
-        self, batch_size: int, num_batches: int
-    ) -> Generator[dict[str, torch.Tensor], None, None]:
-        """Generate multiple random batches.
-
-        Args:
-            batch_size: Number of transitions per batch.
-            num_batches: Number of batches to generate.
-
-        Yields:
-            Dictionary containing sampled data for each batch.
-        """
-        for _ in range(num_batches):
-            yield self.sample(batch_size)
 
     def __len__(self) -> int:
         """Return the current number of stored transitions."""

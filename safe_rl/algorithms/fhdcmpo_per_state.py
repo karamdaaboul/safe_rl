@@ -4,7 +4,7 @@ CLAUDE.md's M5-A, applied to the finite-horizon method. Pure composition again:
 
 * :class:`~safe_rl.algorithms.cvpo_per_state.CVPOPerState` owns the **dual**: one global ``eta``
   for the batch, and ``lambda_b`` solved separately for every state by vectorised 1-D
-  root-finding (``safe_rl.common.per_state_dual``). No SciPy, no per-batch host sync beyond one
+  root-finding (``safe_rl.extensions.per_state_dual``). No SciPy, no per-batch host sync beyond one
   scalar.
 * :class:`~safe_rl.algorithms.fhdcmpo.FHDCMPO` owns the **cost statistic**: the undiscounted
   finite-horizon ``rho = E[Z_c] + kappa (CVaR_alpha[Z_c] - E[Z_c])`` in true episodic units, plus
@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from safe_rl.common.fh_cost import kappa_at
+from safe_rl.extensions.fh_cost import kappa_at
 
 from .cvpo_per_state import CVPOPerState
 from .fhdcmpo import FHDCMPO

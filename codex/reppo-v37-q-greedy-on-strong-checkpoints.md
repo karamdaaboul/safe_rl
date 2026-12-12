@@ -14,7 +14,7 @@ checkpoint and **is retracted** as a general finding.
 
 ## 1. Design
 
-Checkpoints: **v34 @200 iterations, seeds 1 / 2 / 3** (`config/mjlab_go2_reppo_v34_lasttrunc.yaml`,
+Checkpoints: **v34 @200 iterations, seeds 1 / 2 / 3** (`config/experiments/reppo/mjlab_go2_reppo_v34_lasttrunc.yaml`,
 4096 envs x 64 steps x 200 iters = 52.4M). These are the strongest arms produced —
 scripted tracking 0.2335 / 0.2404, 5/5 survival each.
 
@@ -117,7 +117,7 @@ the evaluator as a diagnostic, not a recommended deployment path.
 SC="150:1.0,0,0;150:0,0,1.0;150:-0.6,0,0;150:0,0.6,0;150:1.5,0,0;150:1.0,0,-1.0;100:0,0,0"
 python scripts/eval/q_greedy_probe.py \
   --checkpoint logs/safe_rl/go2_velocity/<v34x200_s1>/model_199.pt \
-  --config config/mjlab_go2_reppo_v34_lasttrunc.yaml \
+  --config config/experiments/reppo/mjlab_go2_reppo_v34_lasttrunc.yaml \
   --n_list=-1,0,1,4,16,64 --seeds 3,7,11,21,33,5,13,29,41,57 \
   --cmd_script "$SC" --out results.json
 ```

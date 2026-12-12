@@ -18,7 +18,7 @@ start it classifies every manifest cell as finished / running / dead and continu
 NOTE -- dead runs are requeued FROM SCRATCH, not resumed. See `resume_supported()`.
 
 Usage:
-    python scripts/sweep/local_queue.py --manifest config/sweep/manifest.json
+    python scripts/sweep/local_queue.py --manifest config/experiments/sweep/manifest.json
     python scripts/sweep/local_queue.py --status      # one-shot status dump, starts nothing
 """
 
@@ -206,7 +206,7 @@ def snapshot(cells: list[dict], iters: int, extra: dict) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--manifest", default="config/sweep/manifest.json")
+    ap.add_argument("--manifest", default="config/experiments/sweep/manifest.json")
     ap.add_argument("--max-concurrent", type=int, default=DEFAULT_MAX_CONCURRENT)
     ap.add_argument("--min-free-gib", type=float, default=DEFAULT_MIN_FREE_GIB)
     ap.add_argument("--iters", type=int, default=None, help="override the manifest's max_iterations")

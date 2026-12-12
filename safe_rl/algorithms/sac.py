@@ -7,9 +7,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
 
-from safe_rl.modules.critic import quantile_huber_loss
+from safe_rl.models.critic import quantile_huber_loss
 from safe_rl.modules.reward_normalization import RewardNormalization
-from safe_rl.modules.sac_actor_critic import SACActorCritic
+from safe_rl.models.sac_actor_critic import SACActorCritic
 from safe_rl.storage.replay_storage import ReplayStorage
 from safe_rl.utils.torch_utils import resolve_optimizer
 
@@ -320,9 +320,6 @@ class SAC:
             # in-buffer n-step horizon. Absent for plain 1-step buffers (back-compat).
             bootstrap = batch.get("bootstrap")
             effective_n_steps = batch.get("effective_n_steps")
-            # Present only when the storage is doing survival shaping (SDH); None otherwise, in
-            # which case the discount path below is exactly gamma ** effective_n_steps as before.
-            survival_discount = batch.get("survival_discount")
 
             # Normalize at sample time (FastSAC-style, eval mode to avoid updating stats)
             obs, critic_obs, next_obs, next_critic_obs = self._normalize_obs_tensors(
@@ -349,7 +346,6 @@ class SAC:
                 next_critic_obs,
                 bootstrap=bootstrap,
                 effective_n_steps=effective_n_steps,
-                survival_discount=survival_discount,
             )
             total_critic_loss += critic_loss
 
@@ -457,7 +453,6 @@ class SAC:
         next_critic_obs: torch.Tensor,
         bootstrap: torch.Tensor | None = None,
         effective_n_steps: torch.Tensor | None = None,
-        survival_discount: torch.Tensor | None = None,
     ) -> float:
         """Update Q-networks.
 
@@ -489,7 +484,6 @@ class SAC:
                 next_critic_obs,
                 bootstrap=bootstrap,
                 effective_n_steps=effective_n_steps,
-                survival_discount=survival_discount,
             )
         elif self.policy.is_distributional_critic:
             critic_loss = self._update_critic_distributional(
@@ -502,7 +496,6 @@ class SAC:
                 next_critic_obs,
                 bootstrap=bootstrap,
                 effective_n_steps=effective_n_steps,
-                survival_discount=survival_discount,
             )
         else:
             critic_loss = self._update_critic_standard(
@@ -515,7 +508,6 @@ class SAC:
                 next_critic_obs,
                 bootstrap=bootstrap,
                 effective_n_steps=effective_n_steps,
-                survival_discount=survival_discount,
             )
 
         return critic_loss
@@ -527,18 +519,9 @@ class SAC:
             return 1.0 - dones
         return bootstrap + (1.0 - dones)
 
-    def _bootstrap_discount(
-        self,
-        effective_n_steps: torch.Tensor | None,
-        survival_discount: torch.Tensor | None = None,
-    ) -> torch.Tensor | float:
+    def _bootstrap_discount(self, effective_n_steps: torch.Tensor | None) -> torch.Tensor | float:
         """Discount applied at the bootstrap step: ``gamma ** effective_n_steps``
         for in-buffer n-step targets, else scalar ``gamma`` (1-step)."""
-        if survival_discount is not None:
-            # Stochastic decision horizons: the buffer already accumulated
-            # prod_{j<n_eff} gamma * alpha(s_j, a_j) over the window, so it REPLACES gamma**n
-            # rather than multiplying it -- the gamma factors are already inside.
-            return survival_discount
         if effective_n_steps is None:
             return self.gamma
         return self.gamma ** effective_n_steps.to(torch.float32)
@@ -565,7 +548,6 @@ class SAC:
         next_critic_obs: torch.Tensor,
         bootstrap: torch.Tensor | None = None,
         effective_n_steps: torch.Tensor | None = None,
-        survival_discount: torch.Tensor | None = None,
     ) -> float:
         """Update Q-networks with standard MSE loss.
 
@@ -588,7 +570,7 @@ class SAC:
             # Soft Bellman backup
             # Q_target = r + γ^n * mask * (min Q_target - α * log π)
             mask = self._bootstrap_mask(dones, bootstrap)
-            discount = self._bootstrap_discount(effective_n_steps, survival_discount)
+            discount = self._bootstrap_discount(effective_n_steps)
             target_q = rewards + discount * mask * next_value
 
         # Compute current Q-values (critic-space obs)
@@ -619,7 +601,6 @@ class SAC:
         next_critic_obs: torch.Tensor,
         bootstrap: torch.Tensor | None = None,
         effective_n_steps: torch.Tensor | None = None,
-        survival_discount: torch.Tensor | None = None,
     ) -> float:
         """Update Q-networks with distributional (C51) cross-entropy loss.
 
@@ -642,7 +623,7 @@ class SAC:
         # Squeeze to 1D for distributional critic: [batch, 1] -> [batch]
         rewards = rewards.squeeze(-1)
         bootstrap_mask = self._bootstrap_mask(dones, bootstrap).squeeze(-1)
-        discount = self._bootstrap_discount(effective_n_steps, survival_discount)  # float, or [batch] for n-step
+        discount = self._bootstrap_discount(effective_n_steps)  # float, or [batch] for n-step
         if isinstance(discount, torch.Tensor):
             discount = discount.reshape(-1)
 
@@ -712,7 +693,6 @@ class SAC:
         next_critic_obs: torch.Tensor,
         bootstrap: torch.Tensor | None = None,
         effective_n_steps: torch.Tensor | None = None,
-        survival_discount: torch.Tensor | None = None,
     ) -> float:
         """Update Q-networks with the quantile Huber loss (QR-DQN).
 
@@ -723,7 +703,7 @@ class SAC:
         """
         rewards = rewards.squeeze(-1)
         bootstrap_mask = self._bootstrap_mask(dones, bootstrap).squeeze(-1)
-        discount = self._bootstrap_discount(effective_n_steps, survival_discount)  # float, or [batch] for n-step
+        discount = self._bootstrap_discount(effective_n_steps)  # float, or [batch] for n-step
         if isinstance(discount, torch.Tensor):
             discount = discount.reshape(-1)
 

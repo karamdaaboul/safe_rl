@@ -12,8 +12,6 @@ Run from the safe_rl repo dir with G1_VELOCITY_POLICY_PATH set:
 
 from __future__ import annotations
 
-import os
-import sys
 
 import torch
 
@@ -70,7 +68,6 @@ def main() -> None:
 
     # Measure.
     vx_sum = torch.zeros(n, device=DEVICE)
-    vy_sum = torch.zeros(n, device=DEVICE)
     speed_sum = torch.zeros(n, device=DEVICE)
     pos0 = robot.data.root_link_pos_w[:, :2].clone()
     fell = torch.zeros(n, device=DEVICE)
@@ -78,7 +75,6 @@ def main() -> None:
         env.step(actions)
         vb = robot.data.root_link_lin_vel_b[:, :2]
         vx_sum += vb[:, 0]
-        vy_sum += vb[:, 1]
         speed_sum += torch.norm(vb, dim=-1)
         # crude fall check: projected-gravity z near -1 means upright
         gz = robot.data.projected_gravity_b[:, 2] if hasattr(robot.data, "projected_gravity_b") else None
@@ -88,7 +84,6 @@ def main() -> None:
     drift = torch.norm(pos1 - pos0, dim=-1)  # XY travel during the 2s window
 
     vx_mean = (vx_sum / measure_steps).tolist()
-    vy_mean = (vy_sum / measure_steps).tolist()
     speed_mean = (speed_sum / measure_steps).tolist()
     drift_l = drift.tolist()
     fell_l = (fell / measure_steps).tolist()

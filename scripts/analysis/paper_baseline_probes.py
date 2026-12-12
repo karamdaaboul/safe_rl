@@ -15,7 +15,7 @@ quantile Z_c; measured separately by boot_ema_report.py) are directly comparable
 Modes:
   --mode fsrl --run_dir <fsrl run dir with config.yaml + checkpoint/model.pt>
       (run under /home/human/venvs/fsrl_m0/bin/python, cwd anywhere; imports fsrl_m0_src)
-  --mode ppol --checkpoint <model_*.pt> --config config/safety_gymnasium_ppol_pid.yaml
+  --mode ppol --checkpoint <model_*.pt> --config config/safety_gymnasium/ppol_pid.yaml
       (run under the agx_plain venv)
 """
 
@@ -140,7 +140,7 @@ def probe_ppol(checkpoint: str, config: str, episodes: int, stride: int, device:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "eval"))
     from eval_safety_gymnasium import load_train_cfg, parse_cost_limits  # noqa: E402
 
-    from safe_rl.envs import make_env
+    from safe_rl.env import make_env
     from safe_rl.runners import OnPolicyRunner
 
     train_cfg = load_train_cfg(config)
@@ -200,7 +200,7 @@ def main() -> None:
     ap.add_argument("--mode", choices=["fsrl", "ppol"], required=True)
     ap.add_argument("--run_dir", default=None, help="fsrl mode: run dir with config.yaml")
     ap.add_argument("--checkpoint", default=None, help="ppol mode: model_*.pt")
-    ap.add_argument("--config", default="config/safety_gymnasium_ppol_pid.yaml")
+    ap.add_argument("--config", default="config/safety_gymnasium/ppol_pid.yaml")
     ap.add_argument("--episodes", type=int, default=20)
     ap.add_argument("--stride", type=int, default=10)
     ap.add_argument("--device", default="cpu")

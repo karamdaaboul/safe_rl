@@ -25,15 +25,15 @@ run_ours () {  # task ckpt config label
 echo "########## Humanoid-Flat ##########"
 run_ours Humanoid-Flat \
   logs/dime_humanoid/mjlab_humanoid_reppodime/2026-08-06_14-52-09_dime_humanoid_v0/model_380.pt \
-  config/mjlab_humanoid_reppodime.yaml "REPPO-DIME"
+  config/mjlab/humanoid_reppodime.yaml "REPPO-DIME"
 run_ours Humanoid-Flat \
   logs/safe_rl/humanoid/2026-07-31_12-51-07_humanoid_support_refit/model_380.pt \
-  config/mjlab_humanoid_reppo_v24.yaml "REPPO-Gaussian"
+  config/experiments/reppo/mjlab_humanoid_reppo_v24.yaml "REPPO-Gaussian"
 
 echo "########## Unitree-Go2-Flat ##########"
 run_ours Unitree-Go2-Flat \
   logs/safe_rl/go2_v00/2026-08-03_12-31-06_reppo_v00_s1/model_299.pt \
-  config/mjlab_go2_reppo_v00_baseline.yaml "REPPO-Gaussian s1"
+  config/experiments/reppo/mjlab_go2_reppo_v00_baseline.yaml "REPPO-Gaussian s1"
 
 echo "########## waiting for the Ada (PickCube reference) ##########"
 while pgrep -f "[t]orchrl.reppo_dime" >/dev/null; do sleep 60; done

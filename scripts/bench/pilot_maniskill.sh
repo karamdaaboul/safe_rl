@@ -43,7 +43,7 @@ run_cell() {
   "$PY" -u scripts/train/train_safety_gymnasium.py \
     --env_id "ManiSkill$task" \
     --num_envs 1024 \
-    --config "config/bench/paper/maniskill/$task.yaml" \
+    --config "config/experiments/bench/paper/maniskill/$task.yaml" \
     --device cuda:0 \
     --seed "$seed" \
     --log_dir "$dir" \

@@ -3,7 +3,7 @@
 - Started at 17:24 UTC, seed 1, GPU 0 (RTX PRO 4500 Blackwell).
 - Environment: mjlab `Ant-Flat`, 256 parallel environments, 48 observations and 8 actions.
 - Budget: 30,000 runner iterations = 7,680,000 environment transitions; 4 replay updates per iteration after warmup.
-- Config: `config/mjlab_ant_mpo_corrected.yaml`, based on `mjlab_ant_mpo_best.yaml` with both KL multiplier caps removed. Uses the corrected E-step solver, target-policy critic backup, and MPO checkpoint state.
+- Config: `config/experiments/mpo_sac/mjlab_ant_mpo_corrected.yaml`, based on `mjlab_ant_mpo_best.yaml` with both KL multiplier caps removed. Uses the corrected E-step solver, target-policy critic backup, and MPO checkpoint state.
 - Python: `/home/human/venvs/agx_plain/bin/python`.
 - PID: `135964`; recorded in `logs/mpo_ant_corrected_20260915/train.pid`.
 - Console log: `logs/mpo_ant_corrected_20260915/train.log`.
@@ -29,7 +29,7 @@ This run predates the timeout-observation port described in [mpo-ant-timeout-fix
 ```bash
 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 CUDA_DEVICE_ORDER=PCI_BUS_ID \
   /home/human/venvs/agx_plain/bin/python -u scripts/train/unitree_mjlab.py \
-  --env_id Ant-Flat --config config/mjlab_ant_mpo_corrected.yaml \
+  --env_id Ant-Flat --config config/experiments/mpo_sac/mjlab_ant_mpo_corrected.yaml \
   --num_envs 256 --seed 1 --gpu_ids 0 --device cuda:0 \
   --max_iterations 30000 --experiment_name mjlab_ant_mpo_corrected \
   --run_name corrected_seed1 --log_dir logs/safe_rl

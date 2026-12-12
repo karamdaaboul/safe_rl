@@ -27,7 +27,7 @@ NUM_ENVS=${1:-16}
 MAX_ITERS=${2:-500}
 COST_LIMIT=${3:-25.0}
 ENV_ID=${4:-SafetyPointGoal1-v0}
-CONFIG=${5:-config/safety_gymnasium_p3o.yaml}
+CONFIG=${5:-config/safety_gymnasium/p3o.yaml}
 
 # No module system on this cluster: plain python3-venv + system CUDA 12.9.
 source "${FZI_VENV:-$HOME/venvs/safe_rl}/bin/activate"

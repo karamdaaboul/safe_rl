@@ -25,17 +25,17 @@ N=${N:-2}
 ITERS=${ITERS:-}
 GPU=${GPU:-1}
 MIN_FREE=${MIN_FREE:-9.0}
-MANIFEST=${MANIFEST:-config/sweep/manifest.json}
+MANIFEST=${MANIFEST:-config/experiments/sweep/manifest.json}
 
 if [[ ! -f "$MANIFEST" ]]; then
-    echo "no manifest at $MANIFEST -- run: $PY scripts/gen_sweep_configs.py" >&2
+    echo "no manifest at $MANIFEST -- run: $PY scripts/sweep/gen_sweep_configs.py" >&2
     exit 1
 fi
 
 ARGS=(--manifest "$MANIFEST" --max-concurrent "$N" --gpu "$GPU" --min-free-gib "$MIN_FREE")
 [[ -n "$ITERS" ]] && ARGS+=(--iters "$ITERS")
 
-PROJ=$(grep -h "wandb_project:" config/sweep/*.yaml | head -1 | sed "s/.*wandb_project: //")
+PROJ=$(grep -h "wandb_project:" config/experiments/sweep/*.yaml | head -1 | sed "s/.*wandb_project: //")
 echo "$(date +%F\ %T) starting sweep queue: N=$N GPU=$GPU MIN_FREE=${MIN_FREE}GiB ITERS=${ITERS:-<manifest>}"
 echo "  wandb: mode=$WANDB_MODE project=$PROJ"
 echo "  status:  bash scripts/sweep/status_sweep.sh"

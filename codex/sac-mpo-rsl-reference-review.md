@@ -21,8 +21,8 @@ finding proves the cause of the measured performance gap.
 
 Priority: training correctness/stability investigation; affects the LEAP config.
 
-`safe_rl/modules/normalizer.py:63` updates statistics in every training-mode
-forward. `safe_rl/modules/sac_actor_critic.py` calls these normalizers inside
+`safe_rl/modules/normalization.py:63` updates statistics in every training-mode
+forward. `safe_rl/models/sac_actor_critic.py` calls these normalizers inside
 sampling and Q evaluation. Thus target queries and repeated replay sampling
 change the statistics, rather than only new observations doing so.
 
@@ -164,7 +164,7 @@ Commands:
 ```bash
 /home/human/venvs/agx_plain/bin/python logs/sac_mpo_review_20260917/reproduce.py
 /home/human/venvs/agx_plain/bin/python logs/sac_mpo_review_20260917/reference_parity.py
-/home/human/venvs/agx_plain/bin/python -m pytest tests/test_mpo_correctness.py tests/test_mpo_critic_action_samples.py tests/test_playground_asymmetric_reset.py tests/test_mjlab_terminal_observations.py tests/test_safe_sac_nstep.py -q
+/home/human/venvs/agx_plain/bin/python -m pytest tests/algorithms/test_mpo_correctness.py tests/algorithms/test_mpo_critic_action_samples.py tests/env/test_playground_asymmetric_reset.py tests/env/test_mjlab_terminal_observations.py tests/algorithms/test_safe_sac_nstep.py -q
 ```
 
 Existing focused suite:70 passed. Passing these tests does not cover the newly

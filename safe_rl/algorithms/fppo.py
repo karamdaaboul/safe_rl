@@ -8,12 +8,9 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 
-from safe_rl.modules import ActorCriticCost
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
-from safe_rl.utils.torch_utils import (
-    get_flat_params_from,
-    set_param_values_to_parameters,
-)
+from safe_rl.utils.torch_utils import get_flat_params_from, set_param_values_to_parameters
 
 
 class FPPO:
@@ -53,6 +50,8 @@ class FPPO:
         delta_kl=0.01,
         predictor_desired_kl=0.01,
         predictor_kl_hard_limit=0.05,
+        corrector_kl_limit=None,
+        corrector_budget_horizon=None,
         # Corrector phase
         step_size=1.0,
         backtrack_coeff=0.5,
@@ -119,6 +118,17 @@ class FPPO:
         self.delta_kl = delta_kl
         self.predictor_desired_kl = predictor_desired_kl
         self.predictor_kl_hard_limit = predictor_kl_hard_limit
+        # KL(old || corrected) accepted by the corrector line search; defaults to the predictor's hard
+        # limit. The corrector linearises the episodic cost through the per-step cost-advantage
+        # surrogate, so the step it asks for is far too long and the line search, not the QP, sets its
+        # size: this caps how far one correction may move the policy.
+        self.corrector_kl_limit = predictor_kl_hard_limit if corrector_kl_limit is None else corrector_kl_limit
+        # The QP compares the slack b = d - J_c (an episodic cost sum) with g^T dtheta, g the gradient
+        # of the per-step cost surrogate E[ratio * A_c] (advantages are only mean-centred). Episodic
+        # cost changes by about T * g^T dtheta (T = episode length), so with a horizon set the slack is
+        # divided by T. None keeps the raw slack, ~T times too large: the corrector then either stays
+        # idle or runs to its KL limit along the pure cost gradient.
+        self.corrector_budget_horizon = corrector_budget_horizon
 
         # Corrector hyperparameters
         self.step_size = step_size
@@ -136,6 +146,9 @@ class FPPO:
         # Curriculum state — start from relaxed limits, tighten toward cost_limits
         if constraint_limits_start is not None:
             self._effective_limits = list(constraint_limits_start)
+        elif not adaptive_constraint_curriculum:
+            # Without the curriculum nothing ever tightens the relaxed start, so use the real budget.
+            self._effective_limits = list(self.cost_limits)
         else:
             self._effective_limits = [
                 2.0 * l if l > 0.0 else 1.0 for l in self.cost_limits
@@ -468,7 +481,7 @@ class FPPO:
 
         # Active-set soft projection: identify which constraints the predictor step violates.
         delta = self._theta_predictor - self._theta_anchor
-        b_budget = self._constraint_budget(current_costs)
+        b_budget = self._corrector_slack(current_costs)
         violation = a_mat.t() @ delta - b_budget                  # [num_costs]
         active = violation > 0.0
 
@@ -527,6 +540,13 @@ class FPPO:
             "corrector_kl": 0.0,
             "corrector_step_ratio": 1.0,
         }
+
+    def _corrector_slack(self, current_costs):
+        """Slack the corrector QP compares with g^T dtheta: (d - J_c), divided by T when a horizon is set."""
+        b_budget = self._constraint_budget(current_costs)
+        if self.corrector_budget_horizon is not None:
+            b_budget = b_budget / float(self.corrector_budget_horizon)
+        return b_budget
 
     def _constraint_budget(self, current_costs):
         """Per-constraint slack b_i = d_tight_i - J_cost_i (positive means feasible)."""
@@ -588,7 +608,7 @@ class FPPO:
 
     def _corrector_line_search(self, actor_params, limited_delta, obs, old_mu, old_sigma):
         """Backtrack η from 1.0 toward 0 until KL(old || candidate) ≤ hard limit."""
-        kl_limit = self.predictor_kl_hard_limit
+        kl_limit = self.corrector_kl_limit
         eta = 1.0
         final_kl = float("inf")
         accepted = False

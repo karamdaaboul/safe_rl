@@ -65,8 +65,8 @@ def prepare(c, baseline, normalization_control=False):
     shutil.copytree(baseline / "source", c / "source")
     corrected_files = (
         (
-            "safe_rl/modules/normalizer.py",
-            "safe_rl/modules/sac_actor_critic.py",
+            "safe_rl/modules/normalization.py",
+            "safe_rl/models/sac_actor_critic.py",
             "safe_rl/algorithms/sac.py",
             "safe_rl/algorithms/mpo.py",
             "safe_rl/algorithms/mpo_dime.py",

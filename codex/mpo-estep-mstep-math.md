@@ -1,5 +1,11 @@
 # MPO E-step, M-step and action bounding — the math, and where our code differs from Acme
 
+**2026-09-15 correction:** the original SLSQP solve was not reliably exact, and
+doubling the split-MLE value does not double its gradients at the identity point.
+The solver, multiplier defaults, checkpointing and diagnostics have since changed.
+See [the current implementation note](mpo-correctness-fixes.md); historical results
+and implementation descriptions below refer to earlier versions.
+
 *2026-07-30 (Claude Code). Companion to [[mpo-vs-acme-reference]], which carries the code-level
 diff and the mjlab Ant-Flat A/B. This note is the derivation: what each step actually optimizes,
 the closed forms, and the exact mathematical content of each deviation from
@@ -106,7 +112,7 @@ $$
 $$
 
 So at an interior optimum the **realized KL equals $\varepsilon$ exactly**. This is the KKT residual
-`dual_residual_eta`, and `tests/test_mpo.py::test_mpo_dual_optimum_satisfies_kkt_on_eta` asserts it.
+`dual_residual_eta`, and `tests/algorithms/test_mpo.py::test_mpo_dual_optimum_satisfies_kkt_on_eta` asserts it.
 In all three live Ant-Flat runs it reads $\sim10^{-3}$ against $\varepsilon=0.1$, with SLSQP
 converging in 1–2 iterations from the warm start.
 

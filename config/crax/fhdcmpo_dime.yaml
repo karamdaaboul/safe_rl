@@ -1,0 +1,114 @@
+# FH-DCMPO with a DIME diffusion actor. Derived from config/safety_gymnasium/fhdcmpo_dime.yaml; runner rescaled for CRAX (codex/crax-benchmark.md).
+#   python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
+#       --num_envs 512 --device cuda:0 --config config/crax/fhdcmpo_dime.yaml --cost_limits 25
+# 20000 iterations x 512 envs = 10.2M env steps; 2 updates of batch 2048 per iteration (replay ratio 8).
+algorithm:
+  class_name: FHDCMPODIME
+  gamma: 0.99
+  tau: 0.005
+  actor_lr: 0.0003
+  critic_lr: 0.0003
+  batch_size: 2048
+  num_updates_per_step: 2
+  max_grad_norm: 1.0
+  sample_action_num: 20
+  dual_constraint: 0.1
+  estep_use_target_critic: true
+  estep_q_reduction: mean
+  kl_path_constraint: 0.05
+  alpha_path_scale: 1.0
+  alpha_path_max: 100.0
+  kl_form: simplified
+  mstep_iteration_num: 5
+  cost_limits:
+  - 25.0
+  cost_horizon: 1000
+  qc_thres: 25.0
+  qc_thres_adapt: false
+  fh_risk_mode: mean
+  fh_alpha: 0.9
+  fh_kappa: 1.0
+  fh_kappa_warmup: 5000
+  fh_kappa_ramp: 15000
+  lambda_source: episodic
+  lambda_mode: grad
+  lambda_update: pid
+  lambda_kp: 0.12
+  lambda_kd: 0.5
+  lambda_anti_windup: true
+  lambda_init: 0.0
+  lambda_episodic_warmup: 5
+  lambda_lr: 0.05
+  lambda_max: 4.0
+  cost_critic_lr: 0.0003
+policy:
+  class_name: SafeMPODIMEActorCritic
+  critic_type: standard
+  critic_kwargs:
+    hidden_dims:
+    - 256
+    - 256
+    activation: relu
+  diffusion:
+    diff_steps: 8
+    init_std: 2.5
+    friction: 1.0
+    per_dim_friction: true
+    learn_friction: false
+    learn_dt: false
+    per_step_dt: false
+    learn_prior: false
+    learn_forward: true
+    learn_backward: false
+    dt_schedule:
+      type: cosine
+      min: 0.001
+      s: 0.008
+      pow: 2
+    score_model:
+      num_layers: 3
+      num_hid: 256
+      num_time_hid: 32
+      num_time_out: 16
+      outer_clip: 10000.0
+      inner_clip: 100.0
+      weight_init: 1.0e-08
+      bias_init: 0.0
+      layer_norm: true
+      layer_norm_type: LayerNorm
+  num_costs: 1
+  num_cost_critics: 1
+  cost_critic_kwargs:
+    n_quantiles: 64
+    kappa: 1.0
+    nonneg: true
+    tqc_drop: 0
+    network_kwargs:
+      hidden_dims:
+      - 256
+      - 256
+      activation: relu
+env:
+  kwargs:
+    horizon_feature: true
+    budget_feature: false
+runner:
+  num_steps_per_env: 1
+  max_iterations: 20000
+  max_size: 2000000
+  start_random_steps: 25600
+  update_after: 25600
+  update_every: 1
+  save_interval: 2500
+  empirical_normalization: false
+  n_step: 10
+  experiment_name: crax_fhdcmpo_dime
+  run_name: ''
+  logger: wandb
+  wandb_project: safe_rl_crax
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+  log_interval: 200
+runner_class_name: OffPolicyRunner
+seed: 1

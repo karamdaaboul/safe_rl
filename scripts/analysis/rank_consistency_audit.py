@@ -67,7 +67,7 @@ calibrated quantity.
 
 Usage:
     python scripts/analysis/rank_consistency_audit.py \
-        --config config/safety_gymnasium_fhdcmpo_a2_lag_cc4_60k.yaml \
+        --config config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_a2_lag_cc4_60k.yaml \
         --checkpoint logs/.../model_59999.pt \
         --env_id SafetyPointGoal2-v0 --cell pointgoal2_a2_s2 \
         --states 40 --actions 64 --reps 2
@@ -97,9 +97,9 @@ torch.set_num_threads(1)
 
 import safety_gymnasium  # noqa: E402
 
-import safe_rl.modules as sr_modules  # noqa: E402
+import safe_rl.models as sr_modules  # noqa: E402
 
-from safe_rl.common.fh_cost import normalized_remaining_horizon  # noqa: E402
+from safe_rl.extensions.fh_cost import normalized_remaining_horizon  # noqa: E402
 
 # `_SimState` by file path: the probe is a script, not an importable module.
 _spec = importlib.util.spec_from_file_location(
@@ -328,7 +328,10 @@ def cost_readout(policy, obs_t: torch.Tensor, actions: torch.Tensor) -> tuple[np
     """(mean over quantiles, softplus-floor fraction) per action. kappa=0 => rho IS the mean."""
     obs_rep = obs_t.expand(actions.shape[0], -1)
     critic = policy.cost_critics[0]
-    theta = critic(obs_rep, actions)          # [N, Nq], sorted, softplus'd
+    # Via `cost_quantiles`, not `critic(...)`, so a dueling cost critic gets its baseline drawn.
+    # Note this also routes through `critic_obs_normalizer`, which this call previously skipped --
+    # a no-op for every FH-DCMPO arm (`empirical_normalization: false`) and a fix elsewhere.
+    theta = policy.cost_quantiles(obs_rep, actions)   # [N, Nq], sorted
     return theta.mean(dim=-1).cpu().numpy(), critic.zero_frac(theta).cpu().numpy()
 
 

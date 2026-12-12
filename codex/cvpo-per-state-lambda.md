@@ -110,13 +110,13 @@ lands exactly on budget (reward 19.9, cost 25.3). λ = 4.0 is already where the 
 
 | | |
 |---|---|
-| `safe_rl/common/per_state_dual.py` | pure-torch batched solver; also a per-state `reachable_qc_min` |
+| `safe_rl/extensions/per_state_dual.py` | pure-torch batched solver; also a per-state `reachable_qc_min` |
 | `safe_rl/algorithms/cvpo_per_state.py` | `CVPOPerState(CVPO)`; overrides `_estep_weights` only |
-| `safe_rl/modules/lambda_head.py` | amortized `λ_ψ(s)` (3-way regime class + interior regression) |
-| `config/safety_gymnasium_cvpo_perstate.yaml` | main arm |
-| `config/safety_gymnasium_cvpo_perstate_static.yaml` | the documented failure arm |
-| `tests/test_per_state_dual.py` (36) | M1 gates, per-state |
-| `tests/test_cvpo_per_state.py` (49) | wiring, config validation, gate, head |
+| `safe_rl/models/lambda_head.py` | amortized `λ_ψ(s)` (3-way regime class + interior regression) |
+| `config/safety_gymnasium/cvpo_per_state.yaml` | main arm |
+| `config/experiments/cvpo/safety_gymnasium_cvpo_perstate_static.yaml` | the documented failure arm |
+| `tests/extensions/test_per_state_dual.py` (36) | M1 gates, per-state |
+| `tests/algorithms/test_cvpo_per_state.py` (49) | wiring, config validation, gate, head |
 
 End to end on `SafetyPointGoal1-v0`, 30 iterations, `qc_thres` forced to 0.6 so the constraint
 binds. Every arm: KKT interior residual ≤ 2e-7, solver-vs-MPO η residual 1.5e-9, **one** host sync
@@ -183,7 +183,7 @@ the M6 filter.
 * **A shared η still couples the batch.** Phase 1 removes the *pathological* coupling by making
   every state feasible, not the coupling itself. `kl_dispersion_ratio` is the instrument;
   `per_state_eta: true` is the escape hatch (the same kernel with the reduction dropped).
-* **`tests/test_smoke_regression.py` is currently red in this tree**, from the concurrent session's
+* **`tests/runners/test_smoke_regression.py` is currently red in this tree**, from the concurrent session's
   uncommitted `cvpo.py`/`mpo.py`/`replay_storage.py` changes, not from this work — verified by
   re-running it with `CVPOPerState` unimported.
 

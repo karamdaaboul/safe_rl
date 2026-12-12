@@ -35,19 +35,19 @@ The actor loss *functional form* is unchanged:
 
 ## Our layout
 
-- `safe_rl/networks/dime/` — vendored stack, ~750 lines pure torch:
+- `safe_rl/modules/dime/` — vendored stack, ~750 lines pure torch:
   `models.py` (`DiffusionModel`, `DIMEActor`), `integrators.py`, `control_net.py`,
   `schedulers.py`, `utils.py`, `__init__.py` (adds `DT_SCHEDULES`, replacing the
   reference's only hydra usage: `instantiate`/`get_method`).
-- `safe_rl/modules/dime_actor_critic.py` — `DIMEActorCritic`: diffusion actor +
+- `safe_rl/models/dime_actor_critic.py` — `DIMEActorCritic`: diffusion actor +
   frozen `old_actor` + the unchanged REPPO critic. Deliberately **not** a
   `StochasticActorCriticBase` subclass (that base is a Gaussian contract).
 - `safe_rl/algorithms/reppo_dime.py` — `REPPODIME(REPPO)`. Overrides exactly three
   methods: `act` (no (μ,σ) snapshot), `_update_actor` (ELBO log-prob, path KL,
   `-run_cost` entropy), `update` (appends the old-actor sync). `reppo.py` is
   **untouched** — every Gaussian config behaves exactly as before.
-- Configs: `config/mjlab_ant_reppodime.yaml`, `config/mjlab_liftcube_reppodime.yaml`.
-- Tests: `tests/test_reppo_dime.py` (17).
+- Configs: `config/mjlab/ant_reppodime.yaml`, `config/mjlab/liftcube_reppodime.yaml`.
+- Tests: `tests/algorithms/test_reppo_dime.py` (17).
 
 `sample_with_log_prob` keeps the Gaussian 4-tuple contract, which is why
 `process_env_step` and `compute_returns` need no override — and why the
@@ -81,7 +81,7 @@ inert (no loss touches them).
 - **PyYAML parses signless exponents as strings.** `outer_clip: 1.0e4` arrives as
   `'1.0e4'`, and `torch.clamp(x, -outer_clip, …)` dies with
   `bad operand type for unary -: 'str'` at the first sampler call. Write plain
-  floats (`10000.0`). `tests/test_reppo_dime.py::test_shipped_config_constructs_policy_and_algorithm`
+  floats (`10000.0`). `tests/algorithms/test_reppo_dime.py::test_shipped_config_constructs_policy_and_algorithm`
   builds policy+algorithm straight from the shipped YAML to catch this class of bug;
   `test_config_resolution.py` cannot (it only resolves `class_name`).
 - **`unitree_mjlab.py --device` / `--gpu_ids` do not work.** mjlab/warp initializes
@@ -141,7 +141,7 @@ keys gain an `_orig_mod.` prefix — that breaks every saved checkpoint and
 `sync_old_actor()`'s `load_state_dict`. **`nn.Module.compile()` (the METHOD,
 torch ≥ 2.2) compiles in place and leaves keys untouched.** Verified on torch
 2.10: keys identical, `deepcopy` works, compiled↔uncompiled `state_dict`s load
-both ways; `tests/test_reppo_dime.py::test_compile_score_net_preserves_state_dict_and_sync`
+both ways; `tests/algorithms/test_reppo_dime.py::test_compile_score_net_preserves_state_dict_and_sync`
 locks this in so nobody "simplifies" it back to the function form. Applied to both
 `actor` and `old_actor` control nets, after the deepcopy. Off by default (every
 result recorded here was produced uncompiled); `compile_mode="reduce-overhead"`
@@ -230,7 +230,7 @@ What the base-variant run *does* legitimately show is that DIME matches the
 Gaussian probe on that task (both `episode_success` 0.0000, same
 `position_error`), with every internal healthy — no more, no less.
 
-The correct experiment is `config/mjlab_liftcube_grasp_reppodime.yaml` on
+The correct experiment is `config/mjlab/liftcube_grasp_reppodime.yaml` on
 `Mjlab-Lift-Cube-Yam-Grasp`, budget-matched to REPPO v25 (1024 envs × 128 steps ×
 300 iters = 38,400 per-env steps, support [-40,100]/281). §8's leading hypothesis —
 the actor's pre-tanh gripper mean sits so deep in saturation that closing needs a
@@ -266,7 +266,7 @@ both were checked.
 
 ### Our port vs the reference code — PROVEN bit-identical (not just diff-read)
 
-`tests/test_dime_reference_parity.py` extracts the reference implementation from
+`tests/modules/test_dime_reference_parity.py` extracts the reference implementation from
 `trudi (1).zip` at test time, builds both actors from identical weights, and
 compares under identical RNG:
 
@@ -414,7 +414,7 @@ rate.** DIME falls in 1 of 100 episodes across both seeds.
 Gaussian config (July seeds: 57.9/54.7/56.4, sd 1.6). All three seeds measure
 ~8 lower and far more spread today (48.4, sd 5.7). The checkpoints load correctly
 (actor tensors verified bit-equal to the file, zero missing keys, normalizer
-matched) and `safe_rl/modules/actor.py` is unchanged, so this is env-build or
+matched) and `safe_rl/models/actor.py` is unchanged, so this is env-build or
 eval-protocol drift since July, not a load bug or an actor regression. **It does
 not affect the comparison above**, because every arm was measured under identical
 conditions on the same day — the same-protocol discipline
@@ -479,7 +479,7 @@ entropy exactly on target, q_bias ~0.03, zero target clipping). That is a
 reaching policy that never discovers grasping — the same signature as mjlab
 Lift-Cube.
 
-### Four bugs found and fixed in `safe_rl/envs/maniskill_vec_env.py`
+### Four bugs found and fixed in `safe_rl/env/maniskill_vec_env.py`
 
 | # | bug | reference | ours (broken) | effect |
 |---|---|---|---|---|
@@ -528,9 +528,9 @@ Do not quote any PickCube conclusion until this resolves.
 
 Added so the paper's own grasping benchmark can be run against our port:
 
-- `safe_rl/envs/maniskill_vec_env.py` — ManiSkill3 behind the safe_rl `VecEnv`
+- `safe_rl/env/maniskill_vec_env.py` — ManiSkill3 behind the safe_rl `VecEnv`
   contract, plus a `ManiSkill` prefix in `envs/registry.py`.
-- `config/maniskill_pickcube_reppodime.yaml` — matched to the authors'
+- `config/maniskill/pickcube_reppodime.yaml` — matched to the authors'
   `reppo_dime_maniskill.yaml`: 1024 envs × 128 steps × 64 minibatches × 4 epochs,
   lr 3e-4, kl_bound 0.1, ent_target_mult 4.0, 151 atoms over [-15, 15], 50M steps.
 - Isolated venv `~/venvs/maniskill` (torch 2.11+cu128, mani_skill 3.0.1, safe_rl

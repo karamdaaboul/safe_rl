@@ -5,9 +5,9 @@
 design exists to answer). The MPO E-step/M-step derivation is not repeated — see
 [[mpo-estep-mstep-math]]. Every formula below is traceable to a file:line.*
 
-Config: `config/safety_gymnasium_fhdcmpo_goal1.yaml`, `..._cargoal1.yaml`,
+Config: `config/safety_gymnasium/fhdcmpo.yaml`, `..._cargoal1.yaml`,
 `..._fhdcmpo_s1_mean_goal1.yaml`. Code: `safe_rl/algorithms/fhdcmpo.py`,
-`safe_rl/common/fh_cost.py`, `safe_rl/envs/horizon_augmented_vec_env.py`.
+`safe_rl/extensions/fh_cost.py`, `safe_rl/env/wrappers/horizon_augmented_vec_env.py`.
 
 ---
 
@@ -59,7 +59,7 @@ only worth paying or not. Defects 1 and 3, and Fix B's infeasibility, all trace 
 
 The budget is episodic and undiscounted, `J_c = Σ_{t=0}^{T-1} c_t ≤ 25`. The critic learns
 discounted cost-to-go `G_c = Σ_t γ^t c_t`. The bridge is one scalar
-(`safe_rl/common/cost_scaling.py`, `measured_qc_scale`):
+(`safe_rl/extensions/cost_scaling.py`, `measured_qc_scale`):
 
 $$\texttt{qc\_scale}=\frac{\mathbb{E}[G_c(s_0)]}{\mathbb{E}[J_c]},\qquad d = 25\times\texttt{qc\_scale}$$
 
@@ -103,7 +103,7 @@ discounted no matter what the other says:
 2. the **n-step window sum** inside the buffer, which reused the reward's `γ^k` vector
    (`replay_storage.py:528,545`) — now `ReplayStorage(cost_gamma=1.0)`.
 
-Both are asserted in `tests/test_fhdcmpo.py::test_both_cost_discounts_are_neutralised`.
+Both are asserted in `tests/algorithms/test_fhdcmpo.py::test_both_cost_discounts_are_neutralised`.
 
 Backup, per quantile location, with `γ_c^n = 1`:
 
@@ -164,7 +164,7 @@ jointly convex, minimised by SLSQP over `η > 0`, `λ ∈ [0, λ_max]`, warm-sta
 iterations) and its solution agrees with a 400×400 grid search. With costs centred at 40 against
 `d = 25` and enough KL budget to reach it, λ lands **interior** at 0.068 with a KKT residual
 `|d − E_q[ρ_c]| < 1e-2`. With a narrow spread and a tight KL budget it pins at `λ_max` and the
-feasibility probe reports it. Both are asserted in `tests/test_fhdcmpo.py`.
+feasibility probe reports it. Both are asserted in `tests/algorithms/test_fhdcmpo.py`.
 
 ### 5.1 λ's scale — a wrong prediction, and the correction
 
@@ -270,7 +270,7 @@ earlier CVaR attempt skipped.
 
 ### 7.1 S0 result — gate PASSED (2026-08-17, 2k iters, 8 envs, seed 1, Blackwell)
 
-`config/safety_gymnasium_fhdcmpo_smoke.yaml`. Not a research arm; the κ schedule is compressed 25×
+`config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_smoke.yaml`. Not a research arm; the κ schedule is compressed 25×
 so the CVaR branch is reached inside the budget, which makes the reward/cost numbers meaningless.
 What it establishes:
 
@@ -432,7 +432,7 @@ gains were tuned against a cost critic that under-read its level by **2.2×**, s
 pressure was `λ_max / 2.2 ≈ 1.8`. The finite-horizon critic reads the level correctly (§7.2, ratio
 1.20), so the same nominal λ now bites ~2.2× harder. Preserving the old operating point means
 `λ_max ≈ 1.8`, not 4.0 — and `Ki` halved, since the overshoot came from the integral winding up while
-cost was ~100 and then needing ~10k iterations to unwind. `config/safety_gymnasium_fhdcmpo_s1b_mean_goal1.yaml`.
+cost was ~100 and then needing ~10k iterations to unwind. `config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_s1b_mean_goal1.yaml`.
 
 *Generalisation worth keeping: every controller gain in this repo was tuned against a mis-levelled cost
 critic. Fixing the critic's level invalidates all of them by the size of the level error.*

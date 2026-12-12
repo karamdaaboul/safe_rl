@@ -7,12 +7,12 @@ from typing import Any
 
 from scipy.optimize import minimize
 
-from safe_rl.common.cost_scaling import make_thresholds, measured_qc_scale
-from safe_rl.common.lambda_controller import LambdaController, rescale_advantage
-from safe_rl.common.recalibration import PITRecalibrator
+from safe_rl.extensions.cost_scaling import make_thresholds, measured_qc_scale
+from safe_rl.extensions.lambda_controller import LambdaController, rescale_advantage
+from safe_rl.extensions.recalibration import PITRecalibrator
 from safe_rl.algorithms.mpo import MPO
 from safe_rl.algorithms.safe_sac import SafeSAC
-from safe_rl.modules.safe_sac_actor_critic import SafeSACActorCritic
+from safe_rl.models.safe_sac_actor_critic import SafeSACActorCritic
 
 
 def _ks_uniform(u: np.ndarray) -> float:
@@ -104,6 +104,26 @@ def _spread_match_scale(ratio: torch.Tensor, norm_median: torch.Tensor, match_ma
     return (ratio / norm_median.clamp_min(1e-6)).clamp(1.0 / match_max, match_max)
 
 
+def _validate_balance_norm(enabled: bool, spread_match: bool, lambda_mode: str) -> None:
+    """Mode checks for ``estep_balance_norm`` (module-level: keeps __init__ under C901)."""
+    if not enabled:
+        return
+    if spread_match:
+        raise ValueError(
+            "estep_balance_norm and estep_cost_spread_match are alternatives, not a stack: the "
+            "first is ONE scalar per batch, the second a per-state factor (the c2/c4 line). "
+            "Composing them rescales the exponent twice by overlapping statistics."
+        )
+    if lambda_mode != "grad":
+        # The joint dual's objective carries `lam * thres`, in RAW cost-Q units. Scaling only the
+        # exponent's Q_c would leave that term unscaled, and the solved lambda would no longer
+        # price the constraint it is written against.
+        raise ValueError(
+            "estep_balance_norm requires lambda_mode='grad': under the joint dual solve "
+            "`lam * qc_thres` stays in raw units while the exponent's Q_c is rescaled."
+        )
+
+
 def _validate_spread_match(
     enabled: bool, match_max: float, lambda_mode: str, lambda_source: str, normalizer: str
 ) -> None:
@@ -176,6 +196,7 @@ class CVPO(MPO, SafeSAC):
         lambda_kd: float = 0.0,  # PID derivative gain
         lambda_anti_windup: bool = True,  # freeze integral while saturated (pid only)
         rescale_by_lambda: bool = False,  # use (Q_r - lam*Q_c)/(1+lam) in the E-step
+        estep_balance_norm: bool = False,  # ONE batch scalar: rescale Q_c so lambda means balance
         estep_cost_spread_match: bool = False,  # per-state cost spread matched to reward spread
         estep_spread_match_max: float = 10.0,  # cap on the per-state match factor (noise guard)
         estep_match_normalizer: str = "active",  # "active" | "reference" -- which batch median normalizes s_b
@@ -442,6 +463,8 @@ class CVPO(MPO, SafeSAC):
         # homotopy and every diagnostic keep raw units (the softmax discards per-state constants
         # anyway). Only meaningful -- and only allowed -- with the episodic lambda controller,
         # whose feedback is realized cost, not the (now rescaled) Q-space exponent.
+        self.estep_balance_norm = bool(estep_balance_norm)
+        _validate_balance_norm(self.estep_balance_norm, bool(estep_cost_spread_match), self.lambda_mode)
         self.estep_cost_spread_match = bool(estep_cost_spread_match)
         self.estep_match_normalizer = str(estep_match_normalizer)
         self.estep_spread_match_max = float(estep_spread_match_max)
@@ -786,7 +809,7 @@ class CVPO(MPO, SafeSAC):
         """Store a transition; additionally collect episode cost traces while estimating qc_scale.
 
         Collection is read-only with respect to training: it consumes no RNG and touches no
-        parameters (asserted in tests/test_qc_scale_wiring.py).
+        parameters (asserted in tests/algorithms/test_qc_scale_wiring.py).
         """
         super().store_transition(obs, action, reward, done, next_obs, cost=cost, **kwargs)
         if not self._qc_scale_frozen:
@@ -954,7 +977,9 @@ class CVPO(MPO, SafeSAC):
         """Which cost readout the E-step exponent is currently built from. Diagnostics only."""
         return self.cost_constraint_mode
 
-    def _estep_cost(self, critic_obs: torch.Tensor, actions: torch.Tensor, target: bool) -> torch.Tensor:
+    def _estep_cost(
+        self, critic_obs: torch.Tensor, actions: torch.Tensor, target: bool, n_actions: int | None = None
+    ) -> torch.Tensor:
         """Cost signal the E-step constrains: either ``E[Z_c]`` or ``CVaR_alpha(Z_c)``.
 
         ``cost_constraint_mode="cvar"`` constrains the mean of the worst ``1 - alpha`` fraction
@@ -1002,7 +1027,9 @@ class CVPO(MPO, SafeSAC):
         """
         n, batch_size = q.shape
         cobs_exp = critic_obs.unsqueeze(0).expand(n, -1, -1).reshape(n * batch_size, -1)
-        qc_flat = self._estep_cost(cobs_exp, actions.reshape(n * batch_size, -1), self.estep_use_target_critic)
+        qc_flat = self._estep_cost(
+            cobs_exp, actions.reshape(n * batch_size, -1), self.estep_use_target_critic, n_actions=n
+        )
         qc = qc_flat[:, 0].reshape(n, batch_size)
 
         # Reference (mean) readout from the same forward pass, when the subclass provides one.
@@ -1033,7 +1060,37 @@ class CVPO(MPO, SafeSAC):
         # `estep_match_normalizer="reference"` divides by the median of the MEAN-readout ratio
         # instead, which makes the delivered grip lam/M_ref: flat in the dose, and equal to what
         # the same lambda buys at kappa = 0. At kappa = 0 the two modes coincide exactly.
-        qc_exp = qc
+        # The exponent's readout. `_last_estep_cost_exp` is the SAME OBJECT as `qc_flat` unless a
+        # subclass deliberately substitutes something else (FH-DCMPO's dueling-advantage arm), so
+        # the identity check keeps every existing arm bit-identical rather than equal-valued.
+        # Level consumers below -- c_now, eqc, the feasibility probe, dual_residual_lambda,
+        # _last_spread -- keep reading `qc`, and must: the advantage is mean-zero across actions
+        # and would report a cost of ~0 against a budget of 25.
+        exp_flat = getattr(self, "_last_estep_cost_exp", None)
+        qc_exp = qc if (exp_flat is None or exp_flat is qc_flat) else exp_flat[:, 0].reshape(n, batch_size)
+
+        # -- Balance normalization: ONE scalar per batch, so `lambda` means the reward:cost balance
+        # rather than an arbitrary product of it and whatever spread the cost critic happens to
+        # have. Deliberately NOT the c2/c4 per-state factor (`estep_cost_spread_match`): that
+        # equalizes influence ACROSS states and changes which states the constraint binds at; this
+        # only fixes the units, and every state keeps its own relative weight.
+        #
+        # MEDIAN OF THE SPREADS, not the median of the ratio. `std_a(Q_c)` is heavy-tailed across
+        # states (E[sigma^2] measured 3-14x median(sigma)^2), so a mean would be dragged by the
+        # tail; and the ratio-of-medians is what makes the delivered balance exactly `lambda`,
+        # which is the property `estep_delivered_balance` below checks.
+        balance_scale = 1.0
+        if self.estep_balance_norm:
+            # `torch.quantile(x, 0.5)`, NOT `x.median()`: torch's median returns the lower of the
+            # two middle elements on an even-length batch, numpy's averages them. The diagnostics
+            # below are numpy, so using `.median()` here makes `estep_delivered_balance` miss
+            # `lambda` by a few percent -- a plumbing check that no longer checks anything.
+            s_r = float(torch.quantile(q.std(dim=0), 0.5))
+            s_c = float(torch.quantile(qc_exp.std(dim=0), 0.5))
+            balance_scale = 0.0 if s_c <= 0.0 else float(np.clip(s_r / s_c, 1e-3, 1e3))
+            qc_exp = qc_exp * balance_scale
+        self._last_balance = {"estep_balance_scale": balance_scale}
+
         if self.estep_cost_spread_match:
             ratio = _spread_match_ratio(q, qc)
             # `ratio` when the readouts are the same tensor -- keeps the mean arm bit-identical
@@ -1047,7 +1104,7 @@ class CVPO(MPO, SafeSAC):
                 )
             norm_median = ratio_ref.median() if self.estep_match_normalizer == "reference" else ratio.median()
             match_scale = _spread_match_scale(ratio, norm_median, self.estep_spread_match_max)
-            qc_exp = qc * match_scale
+            qc_exp = qc_exp * match_scale
             self._last_spread_match = {
                 "estep_match_scale_median": float(match_scale.median()),
                 "estep_match_scale_p90": float(match_scale.quantile(0.9)),
@@ -1140,13 +1197,39 @@ class CVPO(MPO, SafeSAC):
         # settle to weigh reward and cost equally.
         std_qr, std_qc = q_np.std(axis=0), qc_np.std(axis=0)
         lam_balanced = float(np.median(std_qr / np.maximum(std_qc, 1e-12)))
+        s_r_med, s_c_med = float(np.median(std_qr)), float(np.median(std_qc))
+        # Spread of the cost term the exponent ACTUALLY saw, including the balance scale.
+        std_qc_eff = qc_exp_np.std(axis=0)
         self._last_spread = {
-            "estep_std_qr": float(np.median(std_qr)),
-            "estep_std_qc": float(np.median(std_qc)),
+            "estep_std_qr": s_r_med,
+            "estep_std_qc": s_c_med,
             "lambda_balanced": lam_balanced,
-            "estep_spread_ratio": float(np.median(lam_used * std_qc / np.maximum(std_qr, 1e-12))),
+            "estep_spread_ratio": float(np.median(lam_used * std_qc_eff / np.maximum(std_qr, 1e-12))),
             "lambda_over_balanced": lam_used / max(lam_balanced, 1e-12),
+            # THE plumbing check for `estep_balance_norm`: with the scale applied this is exactly
+            # `lambda` (ratio of medians, by construction). If the scale never reached the
+            # exponent it reads `lambda * s_c / s_r` instead, which is the pre-normalization grip.
+            # Not the same as `estep_spread_ratio`, which is a median of per-state ratios and only
+            # approximates `lambda` -- the two differ by the usual median-of-ratios gap.
+            "estep_delivered_balance": lam_used * float(np.median(std_qc_eff)) / max(s_r_med, 1e-12),
         }
+        self._last_spread.update(self._last_balance)
+        # Share of the exponent's across-action variation contributed by each term. The identity
+        # 1 = Phi_rew^2 + Phi_cost^2 - 2*rho*Phi_rew*Phi_cost holds per state (phi_authority.py).
+        # Phi_cost saturates near 1 whenever cost dominates at all, so Phi_REW is the one that
+        # discriminates -- it went 0.54 -> 0.10 between A1 and the dueling arm.
+        std_z = np.maximum((q_np - lam_used * qc_exp_np).std(axis=0), 1e-12)
+        self._last_spread["estep_phi_cost"] = float(np.median(lam_used * std_qc_eff / std_z))
+        self._last_spread["estep_phi_rew"] = float(np.median(std_qr / std_z))
+        # THE metric for the dueling arm: the across-action spread of the advantage stream, on the
+        # 64 E-step candidates -- the only place in the training loop with genuinely many actions
+        # at one state. At kappa = 0 it must EQUAL `estep_std_qc`, because the mean readout is
+        # shift-linear and the two differ by a per-state constant; that equality is the
+        # decomposition being verified in situ rather than assumed.
+        adv_flat = getattr(self, "_last_estep_adv", None)
+        if adv_flat is not None:
+            adv = adv_flat.reshape(n, batch_size).cpu().numpy().astype(np.float64)
+            self._last_spread["estep_std_adv"] = float(np.median(adv.std(axis=0)))
         self._last_estep_info = {
             "lambda": self.lam,
             "eqc": eqc,

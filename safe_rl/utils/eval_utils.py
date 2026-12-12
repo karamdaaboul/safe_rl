@@ -34,7 +34,7 @@ def make_q_argmax_policy(policy_module: Any, num_samples: int):
 
     Scoring raw base-Normal samples would ask Q about actions far off its training
     support and would send ``|a| > 1`` to the environment, silently invalidating any
-    Q-greedy-vs-mode comparison. Guarded by ``tests/test_eval_protocol.py``.
+    Q-greedy-vs-mode comparison. Guarded by ``tests/utils/test_eval_protocol.py``.
     """
 
     def select(actor_obs: torch.Tensor, critic_obs: torch.Tensor) -> torch.Tensor:

@@ -92,7 +92,7 @@ def score_states(pol, states, n_act, gen, horizon=1000):
         with torch.no_grad():
             q1, q2 = pol.evaluate_q(ot.expand(n_act, -1), a)
             QR.append(torch.min(q1, q2).reshape(-1).numpy())
-            QC.append(pol.cost_critics[0](ot.expand(n_act, -1), a).mean(dim=-1).reshape(-1).numpy())
+            QC.append(pol.cost_quantiles(ot.expand(n_act, -1), a).mean(dim=-1).reshape(-1).numpy())
         T.append(t)
     return np.array(QR), np.array(QC), np.array(T)
 
@@ -136,7 +136,7 @@ def main() -> None:
         "pointbutton1_a2_s2": ("SafetyPointButton1-v0", "logs/safety_gymnasium/SafetyPointButton1-v0/FHDCMPO/20260823_134048"),
         "pointpush1_a2_s2": ("SafetyPointPush1-v0", "logs/safety_gymnasium/SafetyPointPush1-v0/FHDCMPO/20260823_231722"),
     }
-    cfg = _aud.load_cfg(os.path.join(REPO, "config/safety_gymnasium_fhdcmpo_a2_lag_cc4_60k.yaml"))
+    cfg = _aud.load_cfg(os.path.join(REPO, "config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_a2_lag_cc4_60k.yaml"))
     out = {}
     for cell, (env_id, rd) in CELLS.items():
         rd = os.path.join(REPO, rd)

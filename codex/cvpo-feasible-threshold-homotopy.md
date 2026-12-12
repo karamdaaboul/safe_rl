@@ -155,8 +155,8 @@ noise floor stays ~2.0 with them on.
 
 ## Code state
 
-All homotopy machinery is **default-off** and unit-tested (`tests/test_cvpo_homotopy.py`, 44 tests);
-`tests/test_smoke_regression.py` byte-exact oracle passed with the flags off. Config keys:
+All homotopy machinery is **default-off** and unit-tested (`tests/algorithms/test_cvpo_homotopy.py`, 44 tests);
+`tests/runners/test_smoke_regression.py` byte-exact oracle passed with the flags off. Config keys:
 `qc_thres_homotopy`, `homotopy_beta{,_max}`, `homotopy_ratchet`, `homotopy_cnow_ema`,
 `qc_target_ema{,_horizon}`, `qc_target_jc_ema`, `qc_target_warmup_reports`, `qc_target_max_rise`,
 `qc_target_{min,max}_frac`, `feasibility_probe_interval`, `lambda_init`.
@@ -167,8 +167,8 @@ homotopy failure), `c_now`, `qc_thres_eff`, `qc_thres_target`, `lambda_at_cap_fr
 `estep_feasible`.
 
 Configs: `safety_gymnasium_cvpo_fixlam_{0p0,0p4,0p78,1p5,2p0,3p0,4p0}.yaml`,
-`safety_gymnasium_cvpo_homotopy.yaml`. Drivers: `scripts/run_fixlam_sweep.sh`,
-`scripts/run_phase2_queue.sh`. Logs: `logs/fixlam_sweep/`, `logs/homotopy_ab/`.
+`safety_gymnasium_cvpo_homotopy.yaml`. Drivers: `scripts/queue/run_fixlam_sweep.sh`,
+`scripts/queue/run_phase2_queue.sh`. Logs: `logs/fixlam_sweep/`, `logs/homotopy_ab/`.
 
 **Caveats.** Fixed-lambda front is single-seed (repo convention is >=5); the head-to-head is 3
 seeds. `lambda_init`'s byte-exactness re-check under the smoke oracle is still outstanding — it was

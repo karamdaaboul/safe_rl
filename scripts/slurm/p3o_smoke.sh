@@ -19,7 +19,7 @@ NUM_ENVS=${1:-8}
 MAX_ITERS=${2:-5}
 COST_LIMIT=${3:-25.0}
 ENV_ID=${4:-SafetyCarGoal1-v0}
-CONFIG=${5:-config/safety_gymnasium_p3o.yaml}
+CONFIG=${5:-config/safety_gymnasium/p3o.yaml}
 
 module --force purge
 module load Stages/2024 GCCcore/.12.3.0 Python/3.11.3

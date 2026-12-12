@@ -35,7 +35,7 @@ If that check fails the probe aborts rather than reporting numbers built on a br
 Usage
 -----
     python scripts/eval/cost_critic_rank_probe.py \
-        --config config/safety_gymnasium_cvpo_both_lam4.yaml \
+        --config config/experiments/cvpo/safety_gymnasium_cvpo_both_lam4.yaml \
         --checkpoint logs/.../model_29999.pt \
         --states 256 --actions 8 --horizon 300
 """
@@ -55,7 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import safety_gymnasium  # noqa: E402
 
-import safe_rl.modules as sr_modules  # noqa: E402
+import safe_rl.models as sr_modules  # noqa: E402
 
 from safe_rl.algorithms import CVPO  # noqa: E402
 from scripts.eval.eval_safety_gymnasium import load_train_cfg, obs_shaping_env_kwargs  # noqa: E402

@@ -1,0 +1,50 @@
+# Unconstrained PPO reference on CRAX (GPU, JAX/MJX envs).
+#   python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
+#       --num_envs 4096 --device cuda:0 --config config/crax/ppo.yaml
+# 4096 envs x 32 steps = 131k transitions per iteration; 800 iterations ~ 105M env steps.
+algorithm:
+  class_name: PPO
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  desired_kl: 0.01
+  entropy_coef: 0.005
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  schedule: adaptive
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCritic
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800
+  empirical_normalization: true
+  save_interval: 100
+  experiment_name: crax_ppo
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_crax
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1

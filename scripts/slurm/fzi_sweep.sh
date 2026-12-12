@@ -17,7 +17,7 @@
 # Usage: sbatch scripts/slurm/fzi_sweep.sh [ENV_ID] [CONFIG] [COST_LIMIT] [MAX_ITERS] [SEEDS...]
 set -uo pipefail
 ENV_ID=${1:-SafetyPointGoal1-v0}
-CONFIG=${2:-config/safety_gymnasium_p3o.yaml}
+CONFIG=${2:-config/safety_gymnasium/p3o.yaml}
 COST_LIMIT=${3:-25.0}
 MAX_ITERS=${4:-500}
 shift 4 2>/dev/null || true

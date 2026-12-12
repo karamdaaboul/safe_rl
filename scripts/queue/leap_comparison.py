@@ -43,7 +43,7 @@ def prepare(c):
         hashes[str(p.relative_to(ROOT))] = hashlib.sha256(target.read_bytes()).hexdigest()
     shutil.copy2(__file__, c / "leap_comparison.py")
     for name in NAMES:
-        cfg = yaml.safe_load((ROOT / "config/humanoid_comparison" / f"{name}.yaml").read_text())
+        cfg = yaml.safe_load((ROOT / "config/experiments/humanoid_comparison" / f"{name}.yaml").read_text())
         cfg["runner"].update(
             experiment_name="leap_zaxis_pilot", run_name=f"{name}_seed1", wandb_project="leap", log_env_steps=True
         )
@@ -157,7 +157,7 @@ def build(c, name, env, smoke=False, log_dir=None):
 
 
 def make(n, seed, horizon=500):
-    from safe_rl.envs.mujoco_playground_vec_env import MujocoPlaygroundVecEnv
+    from safe_rl.env.mujoco_playground_vec_env import MujocoPlaygroundVecEnv
 
     return MujocoPlaygroundVecEnv(
         "MjxLeapCubeRotateZAxis", n, seed=seed, device="cuda:0", episode_length=horizon, forward_final_observation=True

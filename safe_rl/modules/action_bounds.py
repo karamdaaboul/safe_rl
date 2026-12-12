@@ -152,9 +152,3 @@ def uniform_scale_or_none(module: nn.Module) -> float | None:
     if bool((b == 0.0).all()) and bool((c == c[0]).all()):
         return float(c[0])
     return None
-
-
-def format_box(module: nn.Module) -> str:
-    low = (module.action_b - module.action_c).tolist()
-    high = (module.action_b + module.action_c).tolist()
-    return "[" + ", ".join(f"[{lo:g}, {hi:g}]" for lo, hi in zip(low, high)) + "]"

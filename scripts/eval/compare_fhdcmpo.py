@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from safe_rl.common.tail_eval import episode_cost_stats  # noqa: E402
+from safe_rl.utils.tail_eval import episode_cost_stats  # noqa: E402
 
 # Recorded reference points, 50-episode deterministic eval at budget 25 (codex/qr-dmpo-math.md 6.1).
 # p90 and CVaR_0.5 are printed as "-" because that note records only CVaR_0.9; where the raw

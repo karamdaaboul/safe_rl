@@ -15,7 +15,7 @@ previously is unused. Existing virtualenv packages are not modified.
 
 Fixed `MujocoPlaygroundVecEnv.reset` to preserve privileged observations at
 initialization; evaluation twins preserve the final-observation flag.
-Regression: `tests/test_playground_asymmetric_reset.py` passed.
+Regression: `tests/env/test_playground_asymmetric_reset.py` passed.
 GPU smoke exercises forced timeouts, all four updates, reload, and both eval modes.
 
 Controller: `scripts/queue/leap_comparison.py` (frozen copy in campaign).

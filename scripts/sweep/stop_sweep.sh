@@ -7,8 +7,8 @@ cd "$(dirname "$0")/../.."
 pkill -f "sweep/local_queue.py" && echo "queue stopped" || echo "no queue process found"
 if [[ "${1:-}" == "--runs" ]]; then
     echo "stopping trainings started by the sweep..."
-    pkill -f "config/sweep/.*\.yaml" && echo "trainings signalled" || echo "no sweep trainings found"
+    pkill -f "config/experiments/sweep/.*\.yaml" && echo "trainings signalled" || echo "no sweep trainings found"
 else
-    n=$(pgrep -fc "config/sweep/.*\.yaml" 2>/dev/null || echo 0)
+    n=$(pgrep -fc "config/experiments/sweep/.*\.yaml" 2>/dev/null || echo 0)
     echo "$n sweep training(s) still running; they will finish. Use --runs to kill them too."
 fi

@@ -39,7 +39,7 @@ def read_json(path):
 
 
 def prepare(campaign, seeds, env_id="Ant-Flat", config_dir=None, algorithms=ALGORITHMS):
-    config_dir = config_dir or ROOT / "config/ant_comparison"
+    config_dir = config_dir or ROOT / "config/experiments/ant_comparison"
     if (campaign / "manifest.json").exists():
         raise RuntimeError(f"Campaign already exists: {campaign}")
     campaign.mkdir(parents=True, exist_ok=True)

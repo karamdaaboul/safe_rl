@@ -284,7 +284,7 @@ only.
 
 ## Follow-ups
 
-- `config/mjlab_ant_reppo_v21.yaml` = v20 + the three fixes, with `aux_loss_mult: 1.0`
+- `config/experiments/reppo/mjlab_ant_reppo_v21.yaml` = v20 + the three fixes, with `aux_loss_mult: 1.0`
   re-enabled now that the predictor head exists. A/B against v20 before concluding.
 - For C-TruDi M3, read `trudi/src/torchrl/reppo_dime.py` (and its JAX twin) rather than
   inventing a denoiser API — see [CLAUDE.md](../CLAUDE.md) M3.

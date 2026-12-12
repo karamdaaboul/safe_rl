@@ -145,7 +145,7 @@ undiscounted: this window sum, and `_cost_bootstrap_discount`.
 
 ### 1.2 The loss function
 
-`safe_rl/modules/critic.py:657`. Quantile Huber (Dabney et al. 2018), with the one addition that
+`safe_rl/models/critic.py:657`. Quantile Huber (Dabney et al. 2018), with the one addition that
 TD(λ) requires:
 
 ```python
@@ -193,7 +193,7 @@ Warm-started from the previous iterate; `zmax` subtraction is the mandatory log-
 stabilisation. CVPO reuses it with the cost term folded into the exponent
 (`cvpo.py:686`): `self._solve_eta(q_np - lam * qc_np)`.
 
-**Per-state (bisection, GPU), `safe_rl/common/per_state_dual.py:201`:**
+**Per-state (bisection, GPU), `safe_rl/extensions/per_state_dual.py:201`:**
 
 ```python
 reduce = (lambda x: x) if per_state else (lambda x: x.mean())
@@ -230,7 +230,7 @@ self.lam = self._lambda_ctrl.update(self._lambda_delta)
 ```
 
 `delta = (J_c − d)/d` is dimensionless, so the gains don't need retuning per cost limit. The
-controller itself, `safe_rl/common/lambda_controller.py:62`:
+controller itself, `safe_rl/extensions/lambda_controller.py:62`:
 
 ```python
 saturated_high = self.lam >= self.lam_max - 1e-12 and delta > 0.0
@@ -263,7 +263,7 @@ weights = torch.softmax(combined / eta, dim=0)     # [N, B], columns sum to 1
 
 ### 1.5 λ(s) — per-state, where it lives (implemented, not yet evaluated)
 
-Separate code path, `safe_rl/algorithms/cvpo_per_state.py` + `safe_rl/common/per_state_dual.py`.
+Separate code path, `safe_rl/algorithms/cvpo_per_state.py` + `safe_rl/extensions/per_state_dual.py`.
 **None of the arms in this note use it.** The solver, `per_state_dual.py:139`:
 
 ```python

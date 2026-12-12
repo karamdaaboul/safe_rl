@@ -8,7 +8,7 @@ import torch.nn.functional as F
 from typing import List, Optional, Dict, Any, Tuple
 
 from safe_rl.algorithms.ppo import PPO
-from safe_rl.modules import ActorCriticCost
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
 
 

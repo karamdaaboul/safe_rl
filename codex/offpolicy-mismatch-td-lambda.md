@@ -157,7 +157,7 @@ the critic turns out to be robust to that; it is not robust to the target moving
   arms), or target-side smoothing of non-stationarity (e.g. EMA/target-policy bootstrap), not
   off-policy corrections.
 * The online `opd_*` telemetry (see below) stays worth one diagnostic run
-  (`config/safety_gymnasium_fhdcmpo_a2_opd_diag.yaml`) to confirm the checkpoint-pair emulation
+  (`config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_a2_opd_diag.yaml`) to confirm the checkpoint-pair emulation
   matches the true mixed-age replay in vivo.
 
 ## Machinery added (all flag-gated, defaults preserve current behavior)
@@ -173,9 +173,9 @@ the critic turns out to be robust to that; it is not robust to the target moving
   cost-critic update: per-depth log-ratios (j = 1/10/25/35/50/63; the j=64 action is the
   on-policy bootstrap by construction), cumulative window log-ratio, hypothetical-IS ESS,
   extreme-ratio fractions, |log-ratio| by replay-age quartile, mismatch-vs-cost correlation.
-* Config arm `config/safety_gymnasium_fhdcmpo_a2_opd_diag.yaml`: a2_lag_cc4 + both flags,
+* Config arm `config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_a2_opd_diag.yaml`: a2_lag_cc4 + both flags,
   nothing else -- the online diagnostic run, ready to launch.
-* Tests: `tests/test_offpolicy_diag.py` (log-prob inverse, flag-off inertness, extras shapes,
+* Tests: `tests/algorithms/test_offpolicy_diag.py` (log-prob inverse, flag-off inertness, extras shapes,
   on-policy zero + drift collapse). Offline probe: `scripts/analysis/offpolicy_mismatch_probe.py`.
 
 Verified flag-OFF batches carry no new keys and the update path is unchanged; the online
@@ -203,9 +203,9 @@ Arms (2 actor updates per iteration, so lag_iters = 1/(2 tau_b)):
 | b2 medium | 0.001 | ~1000 updates = 500 iters | safety_gymnasium_fhdcmpo_b2_bootema.yaml |
 | b3 strong | 0.0002 | ~5000 updates = 2500 iters | safety_gymnasium_fhdcmpo_b3_bootema.yaml |
 
-Queue: `scripts/run_bootema_arms.sh` (sequential, nohup). Run log 2026-08-19: b1's first attempt
+Queue: `scripts/queue/run_bootema_arms.sh` (sequential, nohup). Run log 2026-08-19: b1's first attempt
 (run dir 20260819_220606) was kernel-OOM-killed at ~iter 2.2k -- concurrent analysis python beside
-the training tipped the 31GB box -- and is rerun after b2/b3 via `scripts/rerun_b1_bootema.sh`.
+the training tipped the 31GB box -- and is rerun after b2/b3 via `scripts/queue/rerun_b1_bootema.sh`.
 Pace reality check: one 60k arm takes ~11h on this box (baseline: 08:02->18:56), so the full
 comparison lands after ~33h of sequential training; interim matched-checkpoint comparisons
 (5k/10k/20k/30k) are valid against the baseline's existing checkpoints. Per-checkpoint report:
@@ -246,7 +246,7 @@ scale is identical to raising lambda_max. The implemented response is per-state 
 ``s_b = std_a(Q_r)/std_a(Q_c)`` capped at `estep_spread_match_max` (10). lambda = 1 then buys
 equal influence at every state. Levels (eqc, homotopy, feasibility, diagnostics) stay raw;
 allowed only with the episodic grad-lambda controller, whose feedback never reads the exponent.
-Arm: `config/safety_gymnasium_fhdcmpo_c1_spreadmatch.yaml` (a2 + the two keys). Logged:
+Arm: `config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_c1_spreadmatch.yaml` (a2 + the two keys). Logged:
 `estep_match_scale_median/p90/scale_capped_frac` (note the key is `estep_match_scale_capped_frac`,
 and it counts the UPPER cap only -- the lower clamp at `1/match_max` is not in it).
 
@@ -369,7 +369,7 @@ softplus-floor collapse above -- the median state sits ON the floor and the fix 
 under-applied. New `estep_match_scale_floored_frac` makes it visible. Raising the cap is the
 follow-up if it runs high through the ramp; c4 deliberately changes one thing only.
 
-Arm: `config/safety_gymnasium_fhdcmpo_c4_cvar_refnorm.yaml` + `scripts/run_c4_arms.sh`
+Arm: `config/experiments/fhdcmpo/safety_gymnasium_fhdcmpo_c4_cvar_refnorm.yaml` + `scripts/queue/run_c4_arms.sh`
 (3 seeds x 20k, matched to c3). Predictions and winner rule are pre-registered in the header.
 
 **Consequence for the registered `fh_kappa: 0.4-0.6` knob.** `rho` is linear in kappa, so the

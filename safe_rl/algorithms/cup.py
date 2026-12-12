@@ -1,13 +1,39 @@
 from __future__ import annotations
 
+import copy
+
 import torch
 import torch.nn as nn
 import torch.optim as optim
-import torch.nn.functional as F
 from typing import List, Optional
 
-from safe_rl.modules import ActorCriticCost
+from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
+
+
+def _frozen_copy(module: nn.Module) -> nn.Module:
+    """Detached copy of ``module`` in eval mode.
+
+    Policies cache the last forward's distribution (non-leaf tensors with autograd history), which
+    ``copy.deepcopy`` refuses; those caches are left out of the copy and restored on the original.
+    """
+    stash = []
+    for m in module.modules():
+        for key, value in list(vars(m).items()):
+            if isinstance(value, torch.distributions.Distribution) or (
+                isinstance(value, torch.Tensor) and not value.is_leaf
+            ):
+                stash.append((m, key, value))
+                m.__dict__[key] = None
+    try:
+        frozen = copy.deepcopy(module)
+    finally:
+        for m, key, value in stash:
+            m.__dict__[key] = value
+    frozen.eval()
+    for param in frozen.parameters():
+        param.requires_grad_(False)
+    return frozen
 
 
 class CUP:
@@ -161,7 +187,9 @@ class CUP:
     def _compute_kl_divergence(self, old_mu, old_sigma, new_mu, new_sigma):
         """Compute KL divergence between two Gaussian policies"""
         kl = torch.sum(
-            torch.log(new_sigma / old_sigma + 1.0e-5)
+            # exact log-ratio: an epsilon inside the log gives the loss a nonzero gradient at
+            # new == old, which Adam turns into a steady drift of the action std
+            torch.log(new_sigma) - torch.log(old_sigma)
             + (torch.square(old_sigma) + torch.square(old_mu - new_mu))
             / (2.0 * torch.square(new_sigma))
             - 0.5,
@@ -464,6 +492,13 @@ class CUP:
         # Cost loss coefficient from paper: (1-γλ)/(1-γ)
         c_loss_coef = (1 - self.c_gamma * self.c_gae_lam) / (1 - self.c_gamma)
 
+        # The projection stays close to the Phase-1 policy pi_{k+1/2}, NOT the behaviour policy pi_k
+        # whose mean/std the storage holds. Anchoring on pi_k (as this used to) makes Phase 2 pull
+        # the policy back to where Phase 1 started, cancelling the reward update every iteration:
+        # on CRAX PointGoal1 that left CUP at reward ~0 with the multiplier at 0. OmniSafe's CUP
+        # likewise snapshots the post-Phase-1 distribution before the projection.
+        anchor = _frozen_copy(self.policy)
+
         # Phase 2 update loop with early stopping based on KL divergence
         for epoch in range(self.num_learning_epochs):
             # Generator for mini batches (same as Phase 1, includes cost data)
@@ -496,8 +531,12 @@ class CUP:
                 mu_batch = self.policy.action_mean
                 sigma_batch = self.policy.action_std
 
-                # Compute KL divergence from Phase 1 policy (old_mu, old_sigma from storage)
-                kl_divergence = self._compute_kl_divergence(old_mu_batch, old_sigma_batch, mu_batch, sigma_batch)
+                # KL from the Phase-1 policy pi_{k+1/2}
+                with torch.no_grad():
+                    anchor.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+                    half_mu_batch = anchor.action_mean
+                    half_sigma_batch = anchor.action_std
+                kl_divergence = self._compute_kl_divergence(half_mu_batch, half_sigma_batch, mu_batch, sigma_batch)
                 epoch_kl += kl_divergence.item()
 
                 # Importance sampling ratio (w.r.t. behavior policy from data collection)

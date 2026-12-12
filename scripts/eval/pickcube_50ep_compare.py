@@ -93,7 +93,7 @@ def evaluate(env, act_fn, episodes: int, device: str, horizon: int = 50) -> dict
 
 def load_ours(kind: str, ckpt: str, cfg_path: str, env, device: str):
     import yaml
-    from safe_rl.modules import REPPOActorCritic, DIMEActorCritic
+    from safe_rl.models import REPPOActorCritic, DIMEActorCritic
 
     pcfg = dict(yaml.safe_load(open(cfg_path))["policy"])
     pcfg.pop("class_name", None)
@@ -111,8 +111,8 @@ def load_reference(ckpt: str, cfg_path: str, env, device: str):
     """Score the AUTHORS' checkpoint on this same harness.
 
     Their actor_state_dict drops straight into our DIMEActorCritic.actor: our
-    safe_rl/networks/dime/ is vendored verbatim from their code, and
-    tests/test_dime_reference_parity.py proves the two are bit-identical (all
+    safe_rl/modules/dime/ is vendored verbatim from their code, and
+    tests/modules/test_dime_reference_parity.py proves the two are bit-identical (all
     10,398 gradients, max|diff| = 0). So the same 22 parameter tensors and the
     same EmpiricalNormalization buffers (_mean/_var/_std/count) load with
     strict=True — which is also a live re-check of that parity claim: any drift in
@@ -122,7 +122,7 @@ def load_reference(ckpt: str, cfg_path: str, env, device: str):
     and episode count, rather than their in-training eval vs our offline one.
     """
     import yaml
-    from safe_rl.modules import DIMEActorCritic
+    from safe_rl.models import DIMEActorCritic
 
     pcfg = dict(yaml.safe_load(open(cfg_path))["policy"])
     pcfg.pop("class_name", None)
@@ -131,7 +131,7 @@ def load_reference(ckpt: str, cfg_path: str, env, device: str):
     pol = DIMEActorCritic(nobs, nobs, nact, **pcfg).to(device)
 
     ck = torch.load(ckpt, map_location=device, weights_only=False)
-    missing, unexpected = pol.actor.load_state_dict(ck["actor_state_dict"], strict=True), None
+    pol.actor.load_state_dict(ck["actor_state_dict"], strict=True)
     norm = ck.get("normalizer_state_dict")
     if norm is not None and hasattr(pol.actor_obs_normalizer, "load_state_dict"):
         pol.actor_obs_normalizer.load_state_dict(norm, strict=True)

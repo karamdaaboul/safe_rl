@@ -57,7 +57,7 @@ try:
 except Exception as exc:  # noqa: BLE001
     print(f"[WARN] unitree task registration failed: {type(exc).__name__}: {exc}", file=sys.stderr)
 
-from safe_rl.envs import make_env  # noqa: E402
+from safe_rl.env import make_env  # noqa: E402
 from safe_rl.runners import OnPolicyRunner  # noqa: E402
 
 

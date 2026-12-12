@@ -22,8 +22,8 @@ REPO = Path(__file__).resolve().parents[2]
 # Arms whose checkpoints are produced by this program's own training runs.
 LOCAL_RUNS = [
     # (run_name glob, label prefix, algorithm, config, env_steps, final iter)
-    ("reppo_v00_s*", "reppo_v00", "REPPO", "config/mjlab_go2_reppo_v00_baseline.yaml", 39_321_600, 299),
-    ("ppo_39M_s*", "ppo_39M", "PPO", "config/mjlab_go2_ppo.yaml", 39_321_600, 399),
+    ("reppo_v00_s*", "reppo_v00", "REPPO", "config/experiments/reppo/mjlab_go2_reppo_v00_baseline.yaml", 39_321_600, 299),
+    ("ppo_39M_s*", "ppo_39M", "PPO", "config/mjlab/go2_ppo.yaml", 39_321_600, 399),
 ]
 
 # Pre-existing checkpoints: the convergence-budget PPO reference and the single-lever
@@ -39,19 +39,19 @@ EXTERNAL = [
     {
         "label": "reppo_v28_refparity",
         "checkpoint": "logs/safe_rl/go2_velocity/2026-08-03_09-11-35_go2_v28_refparity_s1/model_299.pt",
-        "config": "config/mjlab_go2_reppo_v28_refparity.yaml",
+        "config": "config/experiments/reppo/mjlab_go2_reppo_v28_refparity.yaml",
         "algorithm": "REPPO", "env_steps": 39_321_600, "train_seed": 1,
     },
     {
         "label": "reppo_v29_dualclip",
         "checkpoint": "logs/safe_rl/go2_velocity/2026-08-03_10-10-40_go2_v29_dualclip_s1/model_299.pt",
-        "config": "config/mjlab_go2_reppo_v29_dualclip.yaml",
+        "config": "config/experiments/reppo/mjlab_go2_reppo_v29_dualclip.yaml",
         "algorithm": "REPPO", "env_steps": 39_321_600, "train_seed": 1,
     },
     {
         "label": "reppo_v30_atoms151",
         "checkpoint": "logs/safe_rl/go2_velocity/2026-08-03_11-02-06_go2_v30_atoms151_s1/model_299.pt",
-        "config": "config/mjlab_go2_reppo_v30_atoms151.yaml",
+        "config": "config/experiments/reppo/mjlab_go2_reppo_v30_atoms151.yaml",
         "algorithm": "REPPO", "env_steps": 39_321_600, "train_seed": 1,
     },
 ]

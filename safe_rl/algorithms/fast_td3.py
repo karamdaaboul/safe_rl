@@ -20,7 +20,7 @@ import torch.optim as optim
 from torch.amp import GradScaler, autocast
 
 from safe_rl.modules.reward_normalization import RewardNormalization
-from safe_rl.modules.td3_actor_critic import TD3ActorCritic
+from safe_rl.models.td3_actor_critic import TD3ActorCritic
 from safe_rl.storage.replay_storage import ReplayStorage
 
 

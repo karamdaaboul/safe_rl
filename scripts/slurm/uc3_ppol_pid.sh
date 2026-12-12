@@ -64,7 +64,7 @@ python -c "import torch; print('torch', torch.__version__, 'cuda avail', torch.c
 ARGS=(
   --env_id "$ENV_ID"
   --num_envs "$NUM_ENVS"
-  --config config/safety_gymnasium_ppol_pid.yaml
+  --config config/safety_gymnasium/ppol_pid.yaml
   --cost_limits "$COST_LIMIT"
   --device cuda
   --log_dir "$WS/logs/safety_gymnasium"

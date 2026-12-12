@@ -152,6 +152,61 @@ def build(campaign: Path, run: dict, env, *, smoke: bool, log: bool):
     return runner_class(env, cfg, log_dir=str(log_dir) if log else None, device="cuda:0")
 
 
+def evaluate(runner, env, mode: str, algorithm: str) -> dict:
+    """Evaluate one episode per environment with either PPO or SAC."""
+    import torch
+
+    runner.eval_mode()
+    policy = runner.get_inference_policy()
+    if mode == "stochastic":
+        policy = runner.alg.policy.act
+
+    obs, _ = env.reset()
+    active = torch.ones(env.num_envs, device=env.device, dtype=torch.bool)
+    returns = torch.zeros(env.num_envs, device=env.device)
+    lengths = torch.zeros_like(returns)
+    rotation = torch.zeros_like(returns)
+    entropy = torch.zeros_like(returns)
+    drops = torch.zeros_like(active)
+
+    with torch.inference_mode():
+        for _ in range(env.max_episode_length):
+            cuda_devices = [obs.device.index] if obs.is_cuda else []
+            with torch.random.fork_rng(devices=cuda_devices):
+                if algorithm == "ppo":
+                    runner.alg.policy.act(obs)
+                    step_entropy = runner.alg.policy.entropy
+                else:
+                    _, log_probability = runner.alg.policy.sample_with_log_prob(obs)
+                    step_entropy = -log_probability.view(-1)
+
+            entropy += step_entropy.view(-1) * active
+            obs, reward, done, info = env.step(policy(obs))
+            assert torch.isfinite(obs).all() and torch.isfinite(reward).all()
+            assert torch.isfinite(step_entropy).all()
+            returns += reward * active
+            lengths += active
+            rotation += torch.utils.dlpack.from_dlpack(env._inner.env_state.metrics["reward/angvel"]) * active * 0.05
+            drops |= active & done & ~info["time_outs"].bool()
+            active &= ~done
+            if not active.any():
+                break
+
+    assert not active.any(), "Evaluation did not finish all first episodes"
+    return {
+        "episodes_collected": env.num_envs,
+        "mean_reward": returns.mean().item(),
+        "mean_length": lengths.mean().item(),
+        "drop_rate": drops.float().mean().item(),
+        "mean_rotation_radians": rotation.mean().item(),
+        "mean_action_entropy": (entropy.sum() / lengths.sum()).item(),
+        "returns": returns.tolist(),
+        "lengths": lengths.tolist(),
+        "transitions": TRANSITIONS,
+        "evaluation_seed": EVAL_SEED,
+    }
+
+
 def execute(campaign: Path, action: str, name: str, gpu: int) -> None:
     run = next(item for item in read(campaign / "manifest.json")["runs"] if item["name"] == name)
     common = base(campaign)
@@ -169,7 +224,7 @@ def execute(campaign: Path, action: str, name: str, gpu: int) -> None:
         checkpoint = campaign / "smoke" / name / "checkpoints/model_1.pt"
         runner.load(str(checkpoint), load_optimizer=False)
         for mode in ("deterministic", "stochastic"):
-            common.evaluate(runner, env, mode)
+            evaluate(runner, env, mode, run["algorithm"])
         print(f"PASS {name}: train, reload, deterministic and stochastic evaluation", flush=True)
         return
 
@@ -189,7 +244,7 @@ def execute(campaign: Path, action: str, name: str, gpu: int) -> None:
         runner.load(str(folder / "checkpoints" / f"model_{index}.pt"), load_optimizer=False)
         for mode in ("deterministic", "stochastic"):
             seed_everything(EVAL_SEED)
-            write(folder / f"eval_{mode}.json", common.evaluate(runner, env, mode))
+            write(folder / f"eval_{mode}.json", evaluate(runner, env, mode, run["algorithm"]))
 
 
 def smoke(campaign: Path, gpu: int) -> None:

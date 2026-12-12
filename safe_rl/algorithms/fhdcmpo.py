@@ -5,7 +5,7 @@ benchmark actually constrains. Three changes, and nothing else:
 
 1. **Finite-horizon, undiscounted cost critic.** ``Z_c`` becomes the distribution of
    ``sum_{t'=t}^{T-1} c_t'`` -- no ``gamma_c``, no ``qc_scale``. Requires the horizon feature that
-   :class:`~safe_rl.envs.horizon_augmented_vec_env.HorizonAugmentedVecEnv` appends, since the
+   :class:`~safe_rl.env.wrappers.horizon_augmented_vec_env.HorizonAugmentedVecEnv` appends, since the
    undiscounted cost-to-go is not a function of ``(s, a)`` alone.
 2. **A distributional risk statistic inside the E-step**, read off the quantile head:
    ``rho = E[Z_c] + kappa (CVaR_alpha[Z_c] - E[Z_c])``, with ``kappa`` ramped from 0.
@@ -36,10 +36,67 @@ import torch
 from copy import deepcopy
 from typing import Any
 
-from safe_rl.common.fh_cost import conservatism_statistic, evt_conservatism_statistic, kappa_at
-from safe_rl.modules.critic import quantile_huber_loss
+from safe_rl.extensions.fh_cost import conservatism_statistic, evt_conservatism_statistic, kappa_at
+from safe_rl.models.critic import quantile_huber_loss
 
 from .cvpo import CVPO
+from .safe_sac import _cost_theta, _dueling_cost_diag
+
+
+def _validate_dueling_estep(alg) -> None:
+    """Gauge checks for the dueling cost critic's E-step (module-level: keeps __init__ under C901).
+
+    Every one of these guards a SILENT failure: a gauge mismatch or an ignored flag produces a run
+    that trains happily and measures something other than what the config says.
+    """
+    if alg.cost_dueling_estep_baseline == "resample":
+        raise NotImplementedError(
+            "cost_dueling_estep_baseline='resample' is not implemented. It exists as a named "
+            "escape hatch for the guards below; reaching for it means the E-step candidates "
+            "are no longer the training gauge, which is the situation those guards describe."
+        )
+    if alg.cost_critic_is_dueling and alg.cost_dueling_estep_baseline == "candidates":
+        # Reusing the E-step's N candidates as the advantage gauge is only sound because they
+        # come from the SAME distribution the critic update draws its K from. Both halves of
+        # that have to hold, and neither is visible in a curve if it stops holding.
+        if alg.cost_dueling_baseline_actor != "target":
+            raise ValueError(
+                "cost_dueling_estep_baseline='candidates' requires "
+                "cost_dueling_baseline_actor='target': the E-step's candidates come from "
+                "`actor_target`, so a critic update gauged on the current actor would put the "
+                "two sides of the Bellman equation on different gauges."
+            )
+        if abs(alg.estep_sample_std_scale - 1.0) > 1e-12:
+            raise ValueError(
+                "cost_dueling_estep_baseline='candidates' requires estep_sample_std_scale=1.0, "
+                f"got {alg.estep_sample_std_scale}. A widened proposal makes the candidates a "
+                "different distribution from the critic update's gauge, which biases the level "
+                "readouts (c_now, eqc) by E_widened[A] - E_target[A]."
+            )
+    if alg.cost_dueling_estep_use_adv:
+        if not alg.cost_critic_is_dueling:
+            raise ValueError("cost_dueling_estep_use_adv requires a dueling cost critic.")
+        # `FHDCMPO._estep_weights` advances the kappa ramp and delegates to CVPO's, which is
+        # where the `qc_exp` seam lives. `CVPOPerState._estep_weights` does NOT: it builds its
+        # exponent from `qc` directly, so the flag would be accepted and do nothing -- the
+        # exact silent no-op this repo keeps paying for. Checked by MRO name to avoid an
+        # import cycle with the per-state module, which imports this one.
+        if any(c.__name__ == "CVPOPerState" for c in type(alg).__mro__):
+            raise ValueError(
+                "cost_dueling_estep_use_adv is wired into CVPO's `_estep_weights`, which "
+                f"{type(alg).__name__} bypasses: "
+                f"{type(alg)._estep_weights.__qualname__} reads `qc` directly, so the flag "
+                "would silently do nothing."
+            )
+        if alg.fh_risk_mode != "mean":
+            # At kappa = 0 the readout is the mean over quantiles, which is permutation- and
+            # shift-linear, so substituting A for Q_c is EXACTLY a no-op. A tail statistic is
+            # neither: CVaR(sort(V + A - abar)) != const + CVaR(A), so the substitution would
+            # silently change the constraint rather than merely re-expressing it.
+            raise ValueError(
+                "cost_dueling_estep_use_adv requires fh_risk_mode='mean', got "
+                f"{alg.fh_risk_mode!r}: the substitution is only exact for the mean readout."
+            )
 
 
 class FHDCMPO(CVPO):
@@ -78,8 +135,14 @@ class FHDCMPO(CVPO):
         cost_boot_ema_tau: float | None = None,
         offpolicy_diag: bool = False,
         offpolicy_diag_interval: int = 8,
+        cost_dueling_estep_baseline: str = "candidates",
+        cost_dueling_estep_use_adv: bool = False,
         **kwargs: Any,
     ) -> None:
+        if cost_dueling_estep_baseline not in ("candidates", "resample"):
+            raise ValueError(
+                f"cost_dueling_estep_baseline must be 'candidates' or 'resample', got {cost_dueling_estep_baseline!r}."
+            )
         if fh_risk_mode not in ("mean", "cvar", "evt"):
             raise ValueError(f"fh_risk_mode must be 'mean', 'cvar' or 'evt', got {fh_risk_mode!r}.")
         if not 0.0 <= fh_alpha < 1.0:
@@ -131,6 +194,14 @@ class FHDCMPO(CVPO):
         # across-action cost signal the tail statistic carries -- the constraint "dose" -- without
         # a second forward pass, and without any tensor that feeds the weights changing.
         self._last_estep_cost_ref: torch.Tensor | None = None
+        # kappa=0 advantage readouts, one per cost critic, refilled every `_estep_cost`.
+        # Initialized here so `_dueling_estep_theta` is callable standalone (probes, tests).
+        self._estep_adv_readouts: list[torch.Tensor] = []
+        self._last_estep_adv: torch.Tensor | None = None
+        # What the EXPONENT is built from. Aliased to the returned tensor when the
+        # substitution is off, so `CVPO._estep_weights` short-circuits on identity and the
+        # off-path stays bit-identical rather than merely equal-valued.
+        self._last_estep_cost_exp: torch.Tensor | None = None
 
         # TD(lambda) cost target (SDAC, arXiv:2301.10923). `cost_n_step = None` keeps the plain
         # n-step target, i.e. exactly the behaviour of every arm before this.
@@ -197,6 +268,11 @@ class FHDCMPO(CVPO):
                 "The categorical head hard-clips its support at v_max, and undiscounted episodic "
                 "costs run well past any fixed upper edge."
             )
+
+        # -- Dueling cost critic: gauge consistency, enforced rather than assumed.
+        self.cost_dueling_estep_baseline = str(cost_dueling_estep_baseline)
+        self.cost_dueling_estep_use_adv = bool(cost_dueling_estep_use_adv)
+        _validate_dueling_estep(self)
 
         print(
             "FH-DCMPO: undiscounted finite-horizon cost critic (gamma_c = 1), "
@@ -367,9 +443,13 @@ class FHDCMPO(CVPO):
             flat_act = self._cost_bootstrap_action(flat_obs)
             if self.cost_boot_actor is not None:
                 self._boot_drift_diag(obs)
+            # Dueling gauge for the B*L window states. None (and no RNG consumed) on a plain
+            # critic. This is a NEW sampling site drawn from `actor_target`, deliberately separate
+            # from `_cost_bootstrap_action` above, which keeps sampling exactly as it did.
+            flat_base = self._cost_baseline_actions(flat_obs)
             targets = []
             for tgt in self.policy.cost_critic_targets:
-                z = tgt(flat_norm, flat_act).reshape(B, L, -1)  # [B, L, Nq]
+                z = _cost_theta(tgt, flat_norm, flat_act, flat_base).reshape(B, L, -1)  # [B, L, Nq]
                 g = cost_window_returns.unsqueeze(-1) + cost_window_mask.unsqueeze(-1) * z
                 targets.append(g.reshape(B, -1))  # [B, L*Nq]
             nq = targets[0].shape[1] // L
@@ -377,10 +457,13 @@ class FHDCMPO(CVPO):
             atom_w = (w / nq).repeat_interleave(nq).unsqueeze(0).expand(B, -1)
 
         obs_normalized = self.policy.critic_obs_normalizer(critic_obs)
+        # One draw for the whole loop: the baseline is a set of ACTIONS, shared across cost
+        # critics; only the advantage-net evaluation inside each forward differs.
+        base_now = self._cost_baseline_actions(critic_obs)
         weights = 1.0 if cost_is_weights is None else cost_is_weights.view(-1)
         cost_critic_loss = 0.0
         for i, (critic, target_theta) in enumerate(zip(self.policy.cost_critics, targets)):
-            theta = critic(obs_normalized, actions)
+            theta = _cost_theta(critic, obs_normalized, actions, base_now)
             if self.cost_loss_scale_norm:
                 sc = self._cost_loss_scale(target_theta)
                 per_sample = sc * quantile_huber_loss(
@@ -406,6 +489,18 @@ class FHDCMPO(CVPO):
                             (target_theta.max(dim=1).values - target_theta.min(dim=1).values).mean()
                         ),
                     }
+                    if base_now is not None and self._want_dueling_diag():
+                        self._last_dueling_diag = _dueling_cost_diag(
+                            critic,
+                            obs_normalized,
+                            actions,
+                            base_now,
+                            scale=self._cost_scale_ema or 1.0,
+                            # The TD(lambda) target is a WEIGHTED mixture over L*Nq atoms, so its
+                            # expectation is the atom-weighted sum, not a plain mean.
+                            target_value=(target_theta * atom_w).sum(dim=-1),
+                        )
+                    self._last_cost_critic_diag.update(self._last_dueling_diag)
 
         self.cost_critic_optimizer.zero_grad()
         cost_critic_loss.backward()
@@ -527,11 +622,56 @@ class FHDCMPO(CVPO):
         """
         return "mean" if self._fh_kappa == 0.0 else self.fh_risk_mode
 
-    def _estep_cost(self, critic_obs: torch.Tensor, actions: torch.Tensor, target: bool) -> torch.Tensor:
+    def _dueling_estep_theta(
+        self, critic, obs_n: torch.Tensor, actions: torch.Tensor, n_actions: int | None
+    ) -> torch.Tensor:
+        """``Q_c`` from a dueling cost critic on the E-step's ``[N*B]`` block, gauge included.
+
+        The ``N`` candidate actions per state are drawn by ``MPO._estep_sample`` from
+        ``actor_target`` -- bit-identically to ``actor_target.sample()`` when
+        ``estep_sample_std_scale == 1.0`` -- so they ARE the training gauge, just with ``K = N``
+        instead of ``K = 8``. A strictly better estimate of the same quantity, at zero extra cost.
+
+        Which is the point of not calling ``critic.forward`` here: passing the ``N`` candidates as
+        ``baseline_actions`` would evaluate the advantage net on ``N * B * N`` rows (1,048,576 at
+        the shipped settings) instead of the ``N * B`` it already needs. Computing the parts and
+        reusing the SAME forward pass is the difference between free and 64x.
+        """
+        if n_actions is None:
+            raise RuntimeError(
+                "a dueling cost critic needs `n_actions` in `_estep_cost` -- the E-step's N "
+                "candidates per state are its advantage gauge, and without N the [N*B] block "
+                "cannot be reshaped to take the mean over them."
+            )
+        n_q = critic.n_quantiles
+        a_raw = critic.advantage(obs_n, actions).view(n_actions, -1, n_q)  # [N, B, Nq]
+        # V depends on the state only, and `critic_obs` was expanded as
+        # `unsqueeze(0).expand(N,-1,-1).reshape(N*B,-1)`, so row `i*B + j` is state `j` and slice 0
+        # holds every distinct state exactly once. Running the value net on all N*B rows instead
+        # would be 64x redundant at the shipped settings. `test_the_free_baseline_matches_an
+        # _explicit_forward` compares against a per-state `forward`, so a wrong slice fails there.
+        v = critic.state_value(obs_n.view(n_actions, -1, obs_n.shape[-1])[0]).unsqueeze(0)  # [1, B, Nq]
+        a_bar = a_raw.mean(dim=0, keepdim=True)  # [1, B, Nq] -- FREE
+        # The kappa=0 advantage readout, stashed for `estep_std_adv` and for the optional exponent
+        # substitution. Computed from the actual advantage tensor rather than by re-centering the
+        # Q readout, so `estep_std_adv == estep_std_qc` at kappa=0 is a real check on the
+        # decomposition and not an identity by construction.
+        self._estep_adv_readouts.append((a_raw - a_bar).mean(dim=-1).reshape(-1))
+        # Sort AFTER the subtraction: `a_raw - a_bar` is a difference of two unsorted vectors and
+        # is not monotone, and every statistic below is read off sorted locations.
+        return (v + a_raw - a_bar).sort(dim=-1).values.view(-1, n_q)
+
+    def _estep_cost(
+        self, critic_obs: torch.Tensor, actions: torch.Tensor, target: bool, n_actions: int | None = None
+    ) -> torch.Tensor:
         """The conservatism statistic the E-step constrains. Shape ``[N*B, 1]``.
 
         Read off the quantile locations directly: for a QR head the forward output *is* the
         distribution, so no projection or Gaussian fit stands between the critic and the tail.
+
+        ``n_actions`` is the E-step's ``N`` and is REQUIRED under a dueling cost critic: the ``N``
+        candidates at each state ARE its advantage gauge, so the mean-subtraction comes for free
+        from the forward pass this method already has to do -- see :meth:`_dueling_estep_theta`.
         """
         critics = self.policy.cost_critic_targets if target else self.policy.cost_critics
         normalizer = self.policy.critic_obs_normalizer
@@ -541,8 +681,12 @@ class FHDCMPO(CVPO):
 
         vals = []
         vals_ref = []  # kappa = 0 reference, for the dose diagnostic only
+        self._estep_adv_readouts: list[torch.Tensor] = []
         for c in critics:
-            theta = c(obs_n, actions)
+            if self.cost_critic_is_dueling:
+                theta = self._dueling_estep_theta(c, obs_n, actions, n_actions)
+            else:
+                theta = c(obs_n, actions)
             if self.fh_risk_mode == "evt":
                 val, info = evt_conservatism_statistic(theta, self.fh_evt_mu, self.fh_evt_nu, self._fh_kappa)
                 self._last_evt_info = info
@@ -551,11 +695,20 @@ class FHDCMPO(CVPO):
             vals.append(val)
             vals_ref.append(val if self._fh_kappa == 0.0 else theta.mean(dim=-1))
         out = torch.stack(vals, dim=0).mean(dim=0).unsqueeze(-1)
+        self._last_estep_adv = (
+            torch.stack(self._estep_adv_readouts, dim=0).mean(dim=0) if self._estep_adv_readouts else None
+        )
         # At kappa = 0 both statistics ARE the mean (`conservatism_statistic` returns it directly,
         # and the EVT offset is scaled by kappa), so alias the tensor rather than recomputing it:
         # the dose is then exactly 1.0, with no float drift to make the mean arm look perturbed.
         self._last_estep_cost_ref = (
             out if self._fh_kappa == 0.0 else (torch.stack(vals_ref, dim=0).mean(dim=0).unsqueeze(-1))
+        )
+        # Same aliasing trick: `out` ITSELF when off, so the consumer's identity check fires.
+        self._last_estep_cost_exp = (
+            self._last_estep_adv.unsqueeze(-1)
+            if (self.cost_dueling_estep_use_adv and self._last_estep_adv is not None)
+            else out
         )
         return out
 
@@ -598,7 +751,7 @@ class FHDCMPO(CVPO):
         """Assert-able summary that the cost units really are undiscounted episodic.
 
         Every number here must hold for the constraint to mean what the config says. Checked in
-        ``tests/test_fhdcmpo.py`` rather than left to a reviewer's eye, because each one is a
+        ``tests/algorithms/test_fhdcmpo.py`` rather than left to a reviewer's eye, because each one is a
         silent-failure path: a stray ``qc_scale``, a discounted bootstrap, or a discounted n-step
         window all produce a plausible-looking run that enforces the wrong budget.
         """

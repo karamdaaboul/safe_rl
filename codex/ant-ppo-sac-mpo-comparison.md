@@ -34,7 +34,7 @@
 - Per-run progress, training/evaluation logs, and episode-level results:
   `{ppo,sac,mpo}_seed{1,2,3}/`.
 - Checkpoints and saved environment/agent configs: `runs/`.
-- Working configs: `config/ant_comparison/{ppo,sac,mpo}.yaml`.
+- Working configs: `config/experiments/ant_comparison/{ppo,sac,mpo}.yaml`.
 - The campaign stores a copy of the safe_rl Python sources and train/eval entry points
   in `source/`. All seeds use this copy. `manifest.json` records source/config hashes,
   dependency versions, GPU assignment, and the Unitree fork revision; git diffs are saved.

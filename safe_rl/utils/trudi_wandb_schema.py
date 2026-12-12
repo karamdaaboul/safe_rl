@@ -73,7 +73,7 @@ def add_trudi_aliases(metrics: dict[str, float]) -> dict[str, float]:
         if ours in metrics:
             aliased[theirs] = metrics[ours]
     # DIME's stochastic cost is identically zero by construction (see
-    # safe_rl/networks/dime/models.py); the reference logs it, so mirror it.
+    # safe_rl/modules/dime/models.py); the reference logs it, so mirror it.
     if "dime_run_cost" in metrics:
         aliased.setdefault("actor/sto_cost", 0.0)
     return aliased

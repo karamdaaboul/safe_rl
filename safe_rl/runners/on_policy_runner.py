@@ -7,30 +7,11 @@ import torch
 from collections import deque
 
 import safe_rl
-from safe_rl.algorithms import PPO, Distillation
-from safe_rl.algorithms.cpo import CPO
-from safe_rl.algorithms.pcpo import PCPO
-from safe_rl.algorithms.p3o import P3O
-from safe_rl.algorithms.pcrpo import PCRPO
-from safe_rl.algorithms.ppol_pid import PPOL_PID
-from safe_rl.algorithms.rcppo import RCPPO
-from safe_rl.algorithms.cup import CUP
-from safe_rl.algorithms.focops import FOCOPS
-from safe_rl.algorithms.fppo import FPPO
-from safe_rl.algorithms.reppo import REPPO
-from safe_rl.algorithms.reppo_dime import REPPODIME
-from safe_rl.envs import VecEnv
-from safe_rl.modules import (
-    ActorCritic,
-    ActorCriticCost,
-    ActorCriticReachQ,
-    ActorCriticRecurrent,
-    DIMEActorCritic,
-    EmpiricalNormalization,
-    REPPOActorCritic,
-    StudentTeacher,
-    StudentTeacherRecurrent,
-)
+from safe_rl.algorithms import PPOL_PID, REPPO
+from safe_rl.env import VecEnv
+from safe_rl.models import ActorCriticCost
+from safe_rl.modules import EmpiricalNormalization
+from safe_rl.runners.registry import ON_POLICY_TRAINING_TYPES, resolve_class
 from safe_rl.utils import store_code_state
 
 
@@ -55,41 +36,17 @@ class OnPolicyRunner:
         self._configure_multi_gpu()
 
         # resolve training type depending on the algorithm
-        if self.alg_cfg["class_name"] == "PPO":
-            self.training_type = "rl"
-        elif self.alg_cfg["class_name"] == "REPPO":
-            self.training_type = "rl"  # REPPO is on-policy reward-only RL
-        elif self.alg_cfg["class_name"] == "REPPODIME":
-            self.training_type = "rl"  # REPPO with a DIME diffusion actor
-        elif self.alg_cfg["class_name"] == "P3O":
-            self.training_type = "saferl"  # P3O is also RL but with cost constraints
-        elif self.alg_cfg["class_name"] == "PPOL_PID":
-            self.training_type = "saferl"  # PPOL_PID is also safe RL with cost constraints
-        elif self.alg_cfg["class_name"] == "RCPPO":
-            self.training_type = "saferl"  # RCPPO is safe RL with a reachability (HJ) safety-value constraint
-        elif self.alg_cfg["class_name"] == "CUP":
-            self.training_type = "saferl"  # CUP is safe RL with two-phase constraint projection
-        elif self.alg_cfg["class_name"] == "PCRPO":
-            self.training_type = "saferl"  # PCRPO is safe RL with PCGrad projection between reward and cost TRPO steps
-        elif self.alg_cfg["class_name"] == "CPO":
-            self.training_type = "saferl"  # CPO is safe RL with TRPO-style trust-region constraint projection
-        elif self.alg_cfg["class_name"] == "PCPO":
-            self.training_type = "saferl"  # PCPO is safe RL with projection-based CPO step
-        elif self.alg_cfg["class_name"] == "FPPO":
-            self.training_type = "saferl"  # FPPO is safe RL with predictor-corrector gradient projection
-        elif self.alg_cfg["class_name"] == "FOCOPS":
-            self.training_type = "saferl"  # FOCOPS is safe RL with first-order KL-gated Lagrangian update
-        elif self.alg_cfg["class_name"] == "Distillation":
-            self.training_type = "distillation"
-        else:
-            raise ValueError(f"Training type not found for algorithm {self.alg_cfg['class_name']}.")
+        try:
+            self.training_type = ON_POLICY_TRAINING_TYPES[self.alg_cfg["class_name"]]
+        except KeyError:
+            raise ValueError(f"Training type not found for algorithm {self.alg_cfg['class_name']}.") from None
 
         # resolve dimensions of observations
         obs, extras = self.env.get_observations()
         num_obs = obs.shape[1]
 
         # resolve type of privileged observations
-        if self.training_type == "rl" or self.training_type == "saferl":
+        if self.training_type in ("rl", "saferl"):
             if "critic" in extras["observations"]:
                 self.privileged_obs_type = "critic"  # actor-critic reinforcement learnig, e.g., PPO
             else:
@@ -111,17 +68,7 @@ class OnPolicyRunner:
 
         # Safe RL algorithms: validate cost_limits and inject num_costs into policy kwargs
         # so ActorCriticCost builds a cost_critic of the right width.
-        is_saferl_alg = self.alg_cfg["class_name"] in [
-            "P3O",
-            "PPOL_PID",
-            "RCPPO",
-            "CUP",
-            "PCRPO",
-            "CPO",
-            "PCPO",
-            "FPPO",
-            "FOCOPS",
-        ]
+        is_saferl_alg = self.training_type == "saferl"
         if is_saferl_alg:
             if "cost_limits" not in self.alg_cfg or self.alg_cfg["cost_limits"] is None:
                 if hasattr(self.env, "cost_limits") and self.env.cost_limits is not None:
@@ -134,7 +81,7 @@ class OnPolicyRunner:
                     )
             self.policy_cfg["num_costs"] = len(self.alg_cfg["cost_limits"])
 
-        policy_class = eval(policy_class_name)
+        policy_class = resolve_class("safe_rl.models", policy_class_name, "policy")
 
         # Safe RL needs a cost critic; plain ActorCritic is reward-only and would fail later with
         # an obscure AttributeError deep in the algorithm's update. Fail here, naming the fix.
@@ -146,7 +93,7 @@ class OnPolicyRunner:
                 "(or ActorCriticReachQ for RCPPO, which extends it)."
             )
 
-        policy: ActorCritic | ActorCriticRecurrent | StudentTeacher | StudentTeacherRecurrent = policy_class(
+        policy = policy_class(
             num_obs, num_privileged_obs, self.env.num_actions, **self.policy_cfg
         ).to(self.device)
 
@@ -169,10 +116,10 @@ class OnPolicyRunner:
             self.alg_cfg["symmetry_cfg"]["_env"] = env
 
         # initialize algorithm
-        alg_class = eval(self.alg_cfg.pop("class_name"))
+        alg_class = resolve_class("safe_rl.algorithms", self.alg_cfg.pop("class_name"), "algorithm")
         # Avoid passing multi_gpu_cfg twice (config may include it as null).
         self.alg_cfg.pop("multi_gpu_cfg", None)
-        self.alg: PPO | P3O | PPOL_PID | CUP | PCRPO | CPO | FPPO | FOCOPS | Distillation = alg_class(
+        self.alg = alg_class(
             policy, device=self.device, **self.alg_cfg, multi_gpu_cfg=self.multi_gpu_cfg
         )
 
@@ -183,6 +130,15 @@ class OnPolicyRunner:
         # default so existing runs/dashboards are untouched; enabled in the
         # ManiSkill comparison configs so our curves align with the reference's.
         self._log_env_steps = bool(self.cfg.get("log_env_steps", False))
+        # Episodic cost handed to the constraint update. "episodes": mean of the last 100 finished
+        # episodes. Those ran under the policies of the last ~T / num_steps_per_env updates, so the
+        # signal lags and fast constraint steps (CPO-family, Lagrangians) oscillate around the limit.
+        # "rollout_rate": this rollout's mean per-step cost x the episode length T, the current
+        # policy's episodic cost when episode starts are spread out (random initial episode lengths)
+        # and episodes run to the time limit.
+        self.cost_signal = self.cfg.get("cost_signal", "episodes")
+        if self.cost_signal not in ("episodes", "rollout_rate"):
+            raise ValueError(f"cost_signal must be 'episodes' or 'rollout_rate', got {self.cost_signal!r}")
         # Mirror episode stats + periodic eval under the TruDi reference's metric
         # names (train/return, train/episode_len, eval/success_ode_100, ...) so our
         # runs and theirs overlay. Their headline number is eval/success_ode_100 —
@@ -229,7 +185,7 @@ class OnPolicyRunner:
         cbf_cfg = self.cfg.get("cbf", None)
         self.cbf_filter = None
         if cbf_cfg and cbf_cfg.get("enabled", False):
-            from safe_rl.cbf import SafetyGymnasiumCBFFilter
+            from safe_rl.extensions import SafetyGymnasiumCBFFilter
             self.cbf_filter = SafetyGymnasiumCBFFilter(
                 alpha=cbf_cfg.get("alpha", 0.5),
                 d_min=cbf_cfg.get("d_min", 0.35),
@@ -244,7 +200,7 @@ class OnPolicyRunner:
         reach_cfg = self.cfg.get("reach_filter", None)
         self.reach_filter = None
         if reach_cfg and reach_cfg.get("enabled", False):
-            from safe_rl.filters import ReachabilitySafetyFilter
+            from safe_rl.extensions import ReachabilitySafetyFilter
             self.reach_filter = ReachabilitySafetyFilter(
                 policy=self.alg.policy,
                 threshold=reach_cfg.get("threshold", 0.0),
@@ -334,7 +290,7 @@ class OnPolicyRunner:
         cur_episode_length = torch.zeros(self.env.num_envs, dtype=torch.float, device=self.device)
 
         # Cost tracking for SafeRL
-        is_saferl = isinstance(self.alg, (P3O, PPOL_PID, CUP, CPO, FPPO, FOCOPS))
+        is_saferl = self.training_type == "saferl"
         if is_saferl:
             # Initialize separate cost buffers for each constraint
             num_costs = len(self.env.cost_limits) if hasattr(self.env, 'cost_limits') else 1
@@ -364,6 +320,7 @@ class OnPolicyRunner:
         tot_iter = start_iter + num_learning_iterations
         for it in range(start_iter, tot_iter):
             start = time.time()
+            rollout_cost_sum = None  # per-constraint cost summed over this rollout (cost_signal)
             # Rollout
             with torch.inference_mode():
                 for _ in range(self.num_steps_per_env):
@@ -385,6 +342,8 @@ class OnPolicyRunner:
                         # Support both "cost" (singular) and "costs" (plural) keys
                         costs = infos.get("costs", infos.get("cost", torch.zeros_like(rewards)))
                         costs = costs.to(self.device)
+                        step_cost = costs.reshape(self.env.num_envs, -1).sum(dim=0)
+                        rollout_cost_sum = step_cost if rollout_cost_sum is None else rollout_cost_sum + step_cost
                     # No pseudo-terminal channel on-policy: fail rather than silently drop it.
                     if "pseudo_terminated" in infos and not self._pseudo_terminal_warned:
                         self._pseudo_terminal_warned = True
@@ -490,7 +449,10 @@ class OnPolicyRunner:
             # update policy
             if is_saferl:
                 current_costs = None
-                if "costbuffers" in locals() and all(len(buf) > 0 for buf in costbuffers):
+                if self.cost_signal == "rollout_rate" and rollout_cost_sum is not None:
+                    per_step = rollout_cost_sum / float(self.num_steps_per_env * self.env.num_envs)
+                    current_costs = (per_step * float(self.env.max_episode_length)).tolist()
+                elif "costbuffers" in locals() and all(len(buf) > 0 for buf in costbuffers):
                     current_costs = [statistics.mean(buf) for buf in costbuffers]
                 loss_dict = self.alg.update(current_costs=current_costs, iteration=it)
             else:
@@ -704,7 +666,7 @@ class OnPolicyRunner:
                 self.writer.add_scalar("Rnd/mean_intrinsic_reward", statistics.mean(locs["irewbuffer"]), locs["it"])
                 self.writer.add_scalar("Rnd/weight", self.alg.rnd.weight, locs["it"])
             # SafeRL cost logging - individual constraints
-            is_saferl = isinstance(self.alg, (P3O, PPOL_PID, CUP, CPO, FPPO, FOCOPS))
+            is_saferl = self.training_type == "saferl"
             if is_saferl and "costbuffers" in locs:
                 penalty_info = self.alg.get_penalty_info() if hasattr(self.alg, "get_penalty_info") else None
                 

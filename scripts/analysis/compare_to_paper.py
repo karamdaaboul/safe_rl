@@ -7,7 +7,7 @@ per task (our seeds against their trial band).
 
     python scripts/analysis/compare_to_paper.py --out reports/paper_bench.md
 
-Metric choice is not free — see ``safe_rl/analysis/paper_bench.OUR_TAG`` and
+Metric choice is not free — see ``safe_rl/utils/paper_bench.OUR_TAG`` and
 ``reports/PAPER_BENCH_PROTOCOL.md``. We compare deterministic-eval numbers, never
 ``Train/episode_reward``.
 """
@@ -22,7 +22,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from safe_rl.analysis import paper_bench as pb  # noqa: E402
+from safe_rl.utils import paper_bench as pb  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_SWEEP = REPO / "experiments" / "paper_bench"

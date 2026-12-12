@@ -4,7 +4,7 @@ CVPO holds one ``(eta, lambda)`` pair for the whole minibatch and solves for it 
 CPU. ``eta`` is a trust-region size, and wanting it uniform across the update is right -- it is a
 regulariser on the whole E-step. ``lambda`` is a tradeoff *rate* between two value scales, and
 that rate legitimately varies by state. Splitting them reduces each state to 1-D root-finding in
-a monotone function, which vectorises trivially; see :mod:`safe_rl.common.per_state_dual` for the
+a monotone function, which vectorises trivially; see :mod:`safe_rl.extensions.per_state_dual` for the
 solver and the convexity argument. This is CLAUDE.md's milestone M5 (chapter section 5.3-A).
 
 Everything structural is inherited. Sampling, the M-step, the cost critic, the CVaR/risk cost
@@ -50,9 +50,9 @@ import torch
 from typing import Any
 
 from safe_rl.algorithms.cvpo import CVPO
-from safe_rl.common.per_state_dual import estep_weights, reachable_qc_min, solve_per_state_dual
-from safe_rl.modules.lambda_head import LambdaHead, lambda_head_loss
-from safe_rl.modules.safe_sac_actor_critic import SafeSACActorCritic
+from safe_rl.extensions.per_state_dual import estep_weights, reachable_qc_min, solve_per_state_dual
+from safe_rl.models.lambda_head import LambdaHead, lambda_head_loss
+from safe_rl.models.safe_sac_actor_critic import SafeSACActorCritic
 
 
 def _validate_per_state_config(
@@ -267,7 +267,7 @@ class CVPOPerState(CVPO):
                 hidden_dims=list(lambda_head_hidden_dims),
             ).to(self.device)
             # This optimizer descends a SUPERVISED REGRESSION loss onto KKT targets the convex
-            # solve already produced. It never touches the dual. See safe_rl/modules/lambda_head.py.
+            # solve already produced. It never touches the dual. See safe_rl/models/lambda_head.py.
             self.lambda_head_optimizer = torch.optim.Adam(self.lambda_head.parameters(), lr=float(lambda_head_lr))
 
         self.diag_interval = max(int(diag_interval), 1)
@@ -422,7 +422,7 @@ class CVPOPerState(CVPO):
         n, batch_size = q.shape
         cobs_exp = critic_obs.unsqueeze(0).expand(n, -1, -1).reshape(n * batch_size, -1)
         act_flat = actions.reshape(n * batch_size, -1)
-        qc_flat = self._estep_cost(cobs_exp, act_flat, self.estep_use_target_critic)
+        qc_flat = self._estep_cost(cobs_exp, act_flat, self.estep_use_target_critic, n_actions=n)
         qc = qc_flat[:, 0].reshape(n, batch_size)
 
         q_r = q.to(self.solver_dtype)
