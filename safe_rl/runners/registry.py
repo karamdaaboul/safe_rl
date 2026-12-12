@@ -6,7 +6,7 @@ import importlib
 
 from safe_rl import algorithms
 
-# All MPO/CVPO variants inherit SAC; FastSAC and FastTD3 are standalone.
+# SafeSAC inherits SAC; FastSAC and FastTD3 are standalone.
 OFF_POLICY_ALGORITHMS = frozenset(
     name
     for name in algorithms.__all__
@@ -19,20 +19,16 @@ ON_POLICY_TRAINING_TYPES = {
     "REPPODIME": "rl",
     "P3O": "saferl",
     "PPOL_PID": "saferl",
-    "RCPPO": "saferl",
     "CUP": "saferl",
     "PCRPO": "saferl",
     "CPO": "saferl",
-    "PCPO": "saferl",
     "FPPO": "saferl",
     "FOCOPS": "saferl",
     "Distillation": "distillation",
 }
 
 # Off-policy algorithms that train cost critics against ``cost_limits``.
-SAFE_OFF_POLICY_ALGORITHMS = frozenset(
-    {"SafeSAC", "CVPO", "CVPOPerState", "FHDCMPO", "FHDCMPODIME", "FHDCMPOPerState"}
-)
+SAFE_OFF_POLICY_ALGORITHMS = frozenset({"SafeSAC"})
 
 # Every algorithm that enforces a cost constraint, on- or off-policy.
 SAFE_ALGORITHMS = frozenset(

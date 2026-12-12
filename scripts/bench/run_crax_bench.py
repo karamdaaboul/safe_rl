@@ -11,7 +11,7 @@ episodic reward and cost, bound 25). Results land in ``<out>/<task>/<method>/s<s
 Re-running skips jobs whose ``result.json`` exists, so the queue can be stopped and resumed.
 
     python scripts/bench/run_crax_bench.py --tasks safe_goal_point-L1 \\
-        --methods ppo ppol_pid p3o cup focops cpo pcpo pcrpo fppo rcppo --seeds 1 2 3 --parallel 3
+        --methods ppo ppol_pid p3o cup focops cpo pcrpo fppo --seeds 1 2 3 --parallel 3
 
 Summarise with ``python scripts/bench/summarize_crax_bench.py <out>``.
 """
@@ -29,9 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-# Algorithms whose cost_limits is not an episodic budget (RCPPO: feasibility threshold on V_h). Keyed
-# on the config's class, so a config variant (rcppo_l003.yaml) keeps the threshold its YAML sets.
-NO_BUDGET_CLASSES = {"PPO", "RCPPO"}
+# Algorithms that take no cost budget. Keyed on the config's class, so config variants follow it.
+NO_BUDGET_CLASSES = {"PPO"}
 _FLOAT = r"(-?[0-9.]+(?:e[-+]?[0-9]+)?)"
 
 

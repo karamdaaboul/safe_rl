@@ -43,13 +43,11 @@ def test_off_policy_configs_route_without_an_explicit_runner(tmp_path, algorithm
 
 
 @pytest.mark.parametrize(
-    "algorithm", ["PPO", "P3O", "PPOL_PID", "RCPPO", "CUP", "CPO", "PCPO", "PCRPO", "FPPO", "FOCOPS"]
+    "algorithm", ["PPO", "P3O", "PPOL_PID", "CUP", "CPO", "PCRPO", "FPPO", "FOCOPS"]
 )
 def test_on_policy_runner_builds_the_configured_algorithm(algorithm):
     safe = algorithm != "PPO"
     policy_name = "ActorCriticCost" if safe else "ActorCritic"
-    if algorithm == "RCPPO":
-        policy_name = "ActorCriticReachQ"
     env = SimpleNamespace(
         num_envs=2,
         num_actions=1,

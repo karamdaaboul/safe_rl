@@ -1,10 +1,10 @@
-"""Regressions for collected-only SAC/MPO normalization and entropy-state restoration."""
+"""Regressions for collected-only SAC normalization and entropy-state restoration."""
 from copy import deepcopy
 
 import pytest
 import torch
 
-from safe_rl.algorithms import MPO, SAC
+from safe_rl.algorithms import SAC
 from safe_rl.models import SACActorCritic
 from safe_rl.modules.normalization import EmpiricalNormalization
 from safe_rl.runners import OffPolicyRunner
@@ -20,25 +20,6 @@ def policy():
         actor_kwargs={"hidden_dims": [16, 16]},
         critic_kwargs={"hidden_dims": [16, 16]},
     )
-
-
-@pytest.mark.parametrize("samples", [1, 16, 64])
-def test_mpo_queries_do_not_change_statistics(samples):
-    torch.manual_seed(2)
-    p = policy()
-    obs, critic = torch.randn(8, 3), torch.randn(8, 5)
-    p.update_normalization(obs, critic)
-    before = {k: v.clone() for k, v in p.state_dict().items() if "normalizer." in k}
-    alg = MPO(p, sample_action_num=samples, mstep_iteration_num=1, estep_use_target_critic=True)
-    alg._update_actor_and_alpha(obs, critic)
-    alg._compute_next_value(obs, critic)
-    for k, v in before.items():
-        assert torch.equal(v, p.state_dict()[k]), k
-    assert p.critic_obs_normalizer.count == 8
-    p.eval()
-    p.update_normalization(obs + 100, critic + 100)
-    for k, v in before.items():
-        assert torch.equal(v, p.state_dict()[k]), k
 
 
 def test_sac_replay_update_is_read_only_and_shared_ppo_normalizer_still_updates():

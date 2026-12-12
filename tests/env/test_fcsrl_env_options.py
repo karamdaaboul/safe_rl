@@ -240,33 +240,6 @@ def test_vec_env_takes_the_tightest_sub_env_budget(monkeypatch) -> None:
     assert extras["cost_limit"] == pytest.approx(70.0)
 
 
-def test_cvpo_uses_the_external_limit_when_set() -> None:
-    """`set_cost_limit` overrides the static config value for the episodic controller."""
-    from tests.algorithms.test_cvpo import _make_cvpo
-
-    alg = _make_cvpo(lambda_source="episodic", cost_limits=[20.0])
-    assert alg._episodic_cost_limit() == 20.0      # falls back to config
-    alg.set_cost_limit(100.0)
-    assert alg._episodic_cost_limit() == 100.0     # curriculum in force
-    alg.set_cost_limit(None)
-    assert alg._episodic_cost_limit() == 20.0      # detaches cleanly
-
-
-def test_curriculum_metrics_only_appear_when_a_curriculum_is_attached() -> None:
-    """Runs with a static budget -- and every algorithm without a curriculum -- must not
-    get an extra flat-line metric on their dashboards."""
-    from tests.algorithms.test_cvpo import _make_cvpo
-
-    alg = _make_cvpo(lambda_source="episodic", cost_limits=[20.0])
-    assert not any(k.startswith("lambda_cost_") for k in alg.get_penalty_info())
-
-    alg.set_cost_limit(80.0)
-    info = alg.get_penalty_info()
-    assert info["lambda_cost_limit"] == 80.0
-    assert info["lambda_cost_limit_target"] == 20.0
-    assert "lambda_cost_headroom" in info
-
-
 def test_curriculum_metrics_route_to_the_safe_rl_group() -> None:
     """The `lambda_` prefix puts them beside the multiplier they drive, not in Train/."""
     from safe_rl.utils.logger import Logger

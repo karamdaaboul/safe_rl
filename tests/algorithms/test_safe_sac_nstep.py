@@ -143,26 +143,6 @@ def test_safe_sac_nstep_update_runs_and_is_finite() -> None:
         assert torch.isfinite(torch.tensor(info[key]))
 
 
-def test_cvpo_nstep_update_runs_and_is_finite() -> None:
-    from safe_rl.algorithms import CVPO
-
-    alg = CVPO(
-        _make_safe_policy(),
-        cost_limits=[25.0],
-        batch_size=32,
-        num_updates_per_step=1,
-        sample_action_num=8,
-        mstep_iteration_num=2,
-        n_step=2,
-        device="cpu",
-    )
-    info = _fill_and_update(alg, num_envs=2)
-    assert alg.storage.n_step == 2
-    for key in ("critic", "cost_critic", "actor"):
-        assert torch.isfinite(torch.tensor(info[key]))
-    assert alg.get_penalty_info()["eta"] > 0
-
-
 @pytest.mark.parametrize(("pid_i_max", "expected"), [(None, 50.0), (100.0, 100.0)])
 def test_safe_sac_integral_cap_bounds_lambda(pid_i_max, expected) -> None:
     """With kp = kd = 0, lambda is the integral, so its cap (default lambda_max / 2) is lambda's cap."""

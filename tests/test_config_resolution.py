@@ -16,10 +16,8 @@ SAFE_ALGORITHMS = {
     "FOCOPS",
     "FPPO",
     "P3O",
-    "PCPO",
     "PCRPO",
     "PPOL_PID",
-    "RCPPO",
     "SafeSAC",
 }
 

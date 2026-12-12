@@ -225,7 +225,7 @@ def main() -> None:
     parser.add_argument(
         "--geom_margin",
         action="store_true",
-        help="Replace the sparse hazard cost with a signed geometric margin h(s) = d_safe - dist(agent, nearest hazard); pair with RCPPO signed_margin: true.",
+        help="Replace the sparse hazard cost with a signed geometric margin h(s) = d_safe - dist(agent, nearest hazard).",
     )
     parser.add_argument(
         "--geom_margin_d_safe",
@@ -380,8 +380,8 @@ def main() -> None:
         clip = runner_overrides.get("obs_normalization_clip")
         print(f"[INFO] empirical_normalization: running mean/std on observations (clip={clip}).")
 
-    # Apply PPOL-PID specific overrides (RCPPO inherits the PID Lagrangian)
-    if algorithm_cfg.get("class_name") in ("PPOL_PID", "RCPPO"):
+    # Apply PPOL-PID specific overrides
+    if algorithm_cfg.get("class_name") == "PPOL_PID":
         # Update PID gains if any are provided
         current_pid = algorithm_cfg.get("lagrangian_pid", [0.1, 0.01, 0.01])
         if args.pid_kp is not None:
@@ -425,9 +425,6 @@ def main() -> None:
     # Pass cost_limits to every safe RL algorithm; the CLI value must win over the config's.
     if algorithm_cfg.get("class_name") in SAFE_ALGORITHMS and cost_limits is not None:
         algorithm_cfg["cost_limits"] = cost_limits
-    # For RCPPO the limit is a feasibility threshold on the reachability value, not a budget.
-    if algorithm_cfg.get("class_name") == "RCPPO" and cost_limits is not None:
-        print(f"[INFO] RCPPO: cost_limits={cost_limits} acts as the feasibility threshold epsilon on E[V_h].")
 
     cbf_cfg = train_cfg.get("cbf", None)
     cbf_state = bool(cbf_cfg and cbf_cfg.get("enabled", False))

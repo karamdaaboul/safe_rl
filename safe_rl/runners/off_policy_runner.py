@@ -795,8 +795,8 @@ class OffPolicyRunner:
         """Print the RESOLVED critic config and assert it matches the YAML.
 
         This exists because of a real, repeated failure mode in this repo: a config key that
-        never reaches the constructor leaves the model silently at its default (see the
-        `n_step` note in config/experiments/dmpo/safety_gymnasium_dmpo_costprobe.yaml). A run that reports
+        never reaches the constructor leaves the model silently at its default (an `n_step`
+        key once never reached the cost critics). A run that reports
         `n_quantiles=64` because the YAML said so is indistinguishable from one that got 64
         by default -- unless something checks. Permanent by design; it costs one block of
         output per run and turns a silent misconfiguration into a startup failure.

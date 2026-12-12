@@ -12,8 +12,8 @@ from safe_rl.models.critic import CategoricalCostCritic, HLGaussCostCritic, Stan
 class ActorCriticCost(ActorCritic):
     """ActorCritic with a state-only cost-value head V_C(s) for constrained (safe) RL.
 
-    Every on-policy safe RL algorithm (P3O, PPOL-PID, CPO, PCPO, CUP, FOCOPS, PCRPO, FPPO,
-    RCPPO) needs a cost critic to build the cost advantages its constraint machinery acts on.
+    Every on-policy safe RL algorithm (P3O, PPOL-PID, CPO, CUP, FOCOPS, PCRPO, FPPO) needs a
+    cost critic to build the cost advantages its constraint machinery acts on.
     Splitting it into its own class means the config states which one it is: plain
     ``ActorCritic`` is reward-only, ``ActorCriticCost`` carries the constraint head. The
     algorithms can then rely on ``cost_critic`` existing rather than testing a ``None``

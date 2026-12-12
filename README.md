@@ -12,7 +12,6 @@ This library implements on-policy and off-policy reinforcement learning, includi
 * **PPO** (Proximal Policy Optimization) - The foundation algorithm for policy optimization
 * **REPPO**, **REPPODIME** - Replay-enhanced policy optimization with Gaussian or diffusion policies
 * **SAC**, **FastSAC**, **FastTD3** - Off-policy actor-critic methods
-* **MPO**, **MPODIME** - Maximum a posteriori policy optimization
 * **Student-Teacher Distillation** - Knowledge transfer from teacher to student policies
 
 ### Safe RL Algorithms
@@ -20,9 +19,14 @@ This library implements on-policy and off-policy reinforcement learning, includi
 * **P3O** (Penalized Proximal Policy Optimization) - Safe RL using adaptive penalty methods for constraint handling
 * **CUP** (Constrained Update Projection) - Two-phase safe RL with Lagrangian constraint projection ([Paper](https://arxiv.org/abs/2209.07089))
 * **PPOL_PID** (PPO Lagrangian with PID Controller) - Safe RL using Lagrangian multipliers updated via PID control
-* **RCPPO**, **CPO**, **PCPO**, **PCRPO**, **FPPO**, **FOCOPS** - On-policy safe-RL variants
-* **SafeSAC**, **CVPO**, **CVPOPerState** - Off-policy constrained learning
-* **FHDCMPO**, **FHDCMPOPerState**, **FHDCMPODIME** - Finite-horizon constrained MPO variants
+* **FOCOPS** (First-Order Constrained Optimization in Policy Space) - Lagrangian, first-order projection
+* **CPO** (Constrained Policy Optimization) - Trust-region step with a cost constraint
+* **PCRPO** (Penalized Constrained Reward Policy Optimization) - Reward/cost gradient switching
+* **FPPO** (Feasibility-projected PPO) - PPO step followed by a KL-bounded feasibility projection
+* **SafeSAC** (SAC with a PID-Lagrangian cost critic) - Off-policy constrained learning
+
+The MPO/CVPO family (MPO, MPODIME, CVPO, CVPOPerState, FHDCMPO and variants), PCPO and RCPPO live
+on branch `cvpo-mpo-family`.
 
 ### Algorithm Comparison
 
@@ -32,11 +36,10 @@ This library implements on-policy and off-policy reinforcement learning, includi
 | **CUP** | Lagrangian projection | Two-phase: PPO update → constraint projection |
 | **PPOL_PID** | PID-controlled Lagrangian | Smooth constraint tracking with PID controller |
 | **FOCOPS** | Lagrangian, first-order | Closed-form optimal policy, then projection |
-| **CPO / PCPO** | Trust region | Natural-gradient step constrained (CPO) or projected (PCPO) |
+| **CPO** | Trust region | Natural-gradient step constrained to the cost budget |
 | **PCRPO** | Gradient switching | Reward/cost gradient projection with a soft region |
 | **FPPO** | Feasibility projection | PPO predictor step + KL-bounded projection |
-| **RCPPO** | HJ reachability | PID Lagrangian on a reachability value (hard constraint) |
-| **CVPO / FHDCMPO** | Constrained E-step | Variational E-step with computed duals, MPO M-step |
+| **SafeSAC** | PID-controlled Lagrangian | Off-policy SAC with a cost critic |
 
 ### Additional Features
 
@@ -60,7 +63,7 @@ The package follows the [rsl_rl](https://github.com/leggedrobotics/rsl_rl) layou
 
 ```
 safe_rl/
-├── algorithms/   # optimisation steps: PPO, P3O, CUP, PPOL_PID, CPO, ..., SAC, CVPO, FHDCMPO
+├── algorithms/   # optimisation steps: PPO, P3O, CUP, PPOL_PID, FOCOPS, CPO, PCRPO, FPPO, SAC, SafeSAC
 ├── env/          # VecEnv interface, make_env registry, simulator adapters
 │   └── wrappers/ # composable VecEnv wrappers (CLF reward, simplex RTA, horizon features, ...)
 ├── extensions/   # optional add-ons: RND, CBF / reachability filters, cost scaling, λ controllers

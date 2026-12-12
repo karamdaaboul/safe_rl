@@ -89,8 +89,7 @@ class OnPolicyRunner:
             raise ValueError(
                 f"Safe RL algorithm {self.alg_cfg['class_name']} requires a policy with a cost critic, "
                 f"but 'policy.class_name' is {policy_class_name!r}, which has none. "
-                "Set 'policy.class_name: ActorCriticCost' in the config "
-                "(or ActorCriticReachQ for RCPPO, which extends it)."
+                "Set 'policy.class_name: ActorCriticCost' in the config."
             )
 
         policy = policy_class(
@@ -191,23 +190,6 @@ class OnPolicyRunner:
                 d_min=cbf_cfg.get("d_min", 0.35),
                 v_scale=cbf_cfg.get("v_scale", 1.0),
                 max_iter=cbf_cfg.get("max_iter", 5),
-                device=self.device,
-            )
-
-        # Reachability safety filter (optional — enabled via cfg["reach_filter"]["enabled"]).
-        # Queries the policy's learned Q_h head (ActorCriticReachQ/RCPPO), so unlike the CBF
-        # filter it needs no privileged state or known dynamics.
-        reach_cfg = self.cfg.get("reach_filter", None)
-        self.reach_filter = None
-        if reach_cfg and reach_cfg.get("enabled", False):
-            from safe_rl.extensions import ReachabilitySafetyFilter
-            self.reach_filter = ReachabilitySafetyFilter(
-                policy=self.alg.policy,
-                threshold=reach_cfg.get("threshold", 0.0),
-                num_candidates=reach_cfg.get("num_candidates", 16),
-                mode=reach_cfg.get("mode", "switch"),
-                blend_temp=reach_cfg.get("blend_temp", 0.5),
-                perturb_std=reach_cfg.get("perturb_std", 0.4),
                 device=self.device,
             )
 
@@ -329,9 +311,6 @@ class OnPolicyRunner:
                     # Apply CBF action filter if enabled
                     if self.cbf_filter is not None:
                         actions = self.cbf_filter.filter(actions, self.env)
-                    # Apply learned reachability safety filter if enabled
-                    if self.reach_filter is not None:
-                        actions = self.reach_filter.filter(actions, privileged_obs)
                     # Step the environment
                     obs, rewards, dones, infos = self.env.step(actions.to(self.env.device))
                     # Move to device
@@ -652,11 +631,6 @@ class OnPolicyRunner:
         self.writer.add_scalar("Perf/learning_time", locs["learn_time"], locs["it"])
         if self.cbf_filter is not None:
             self.writer.add_scalar("CBF/solve_time_ms", self.cbf_filter.last_solve_ms, locs["it"])
-        if self.reach_filter is not None:
-            self.writer.add_scalar("ReachFilter/solve_time_ms", self.reach_filter.last_solve_ms, locs["it"])
-            self.writer.add_scalar(
-                "ReachFilter/intervention_frac", self.reach_filter.last_intervention_frac, locs["it"]
-            )
 
         # -- Training
         if len(locs["rewbuffer"]) > 0:

@@ -25,14 +25,10 @@ def test_update_accepts_runner_keywords(name):
 @pytest.mark.parametrize("name", SAFE_ON_POLICY)
 def test_algorithm_exposes_what_the_runner_checkpoints(name):
     """``OnPolicyRunner.save`` reads ``alg.optimizer.state_dict()`` (PCRPO once had none)."""
-    from safe_rl.models import ActorCriticCost, ActorCriticReachQ
+    from safe_rl.models import ActorCriticCost
 
-    policy_cls = ActorCriticReachQ if name == "RCPPO" else ActorCriticCost
     small = {"hidden_dims": [8]}
-    kwargs = dict(actor_kwargs=small, critic_kwargs=small, cost_critic_kwargs=small)
-    if name == "RCPPO":
-        kwargs["reach_critic_kwargs"] = small
-    policy = policy_cls(4, 4, 2, num_costs=1, **kwargs)
+    policy = ActorCriticCost(4, 4, 2, num_costs=1, actor_kwargs=small, critic_kwargs=small, cost_critic_kwargs=small)
     alg = getattr(algorithms, name)(policy, cost_limits=[25.0])
     assert isinstance(alg.optimizer.state_dict(), dict)
 

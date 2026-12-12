@@ -1,4 +1,4 @@
-"""mjlab auto-reset -> adapter -> SAC/MPO replay, without a GPU simulator.
+"""mjlab auto-reset -> adapter -> SAC replay, without a GPU simulator.
 
 Adapted from agxcave commit 9a4a35c's terminal-observation regression checks.
 The fake env deliberately resets before observing, as the installed mjlab does.
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from safe_rl.algorithms import MPO, SAC
+from safe_rl.algorithms import SAC
 from safe_rl.env.mjlab_vec_env import MjlabVecEnv
 from safe_rl.runners.off_policy_runner import OffPolicyRunner
 from safe_rl.storage.replay_storage import ReplayStorage
@@ -96,7 +96,7 @@ def _runner(algorithm=SAC):
     return runner
 
 
-@pytest.mark.parametrize("algorithm", [SAC, MPO])
+@pytest.mark.parametrize("algorithm", [SAC])
 @pytest.mark.parametrize("native", [False, True])
 def test_timeout_replay_uses_final_actor_and_critic_observations(algorithm, native):
     env = BoundaryEnv(native=native)

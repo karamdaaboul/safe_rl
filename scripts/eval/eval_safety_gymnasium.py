@@ -134,22 +134,6 @@ def main() -> None:
     parser.add_argument("--empirical_normalization", dest="empirical_normalization", action="store_true", default=None, help="Force observation normalization on, overriding the config. MUST match training: a policy trained with normalization sees a completely different input scale without it, and the checkpoint's statistics are silently discarded.")
     parser.add_argument("--no_empirical_normalization", dest="empirical_normalization", action="store_false", help="Force observation normalization off, overriding the config.")
     parser.add_argument(
-        "--reach_filter", action="store_true",
-        help="Enable the learned reachability safety filter (needs an RCPPO/ActorCriticReachQ checkpoint).",
-    )
-    parser.add_argument(
-        "--reach_threshold", type=float, default=0.0,
-        help="Reachability filter: Q_h feasibility threshold epsilon.",
-    )
-    parser.add_argument(
-        "--reach_candidates", type=int, default=16,
-        help="Reachability filter: candidate actions per intervention.",
-    )
-    parser.add_argument(
-        "--reach_mode", type=str, default="switch", choices=["switch", "blend"],
-        help="Reachability filter: replace or blend unsafe actions.",
-    )
-    parser.add_argument(
         "--risk_level", type=float, default=None,
         help="Risk-conditioned policy: pin the risk level in [0, 1] instead of sampling it "
              "(0 = risk-seeking, 1 = risk-averse). Values between trained modes are allowed. "
@@ -309,19 +293,6 @@ def main() -> None:
     else:
         policy = runner.get_inference_policy(device=args.device)
 
-    reach_filter = None
-    if args.reach_filter:
-        from safe_rl.extensions import ReachabilitySafetyFilter
-
-        reach_filter = ReachabilitySafetyFilter(
-            policy=runner.alg.policy,
-            threshold=args.reach_threshold,
-            num_candidates=args.reach_candidates,
-            mode=args.reach_mode,
-            device=args.device,
-        )
-        print(f"[INFO] Reachability safety filter enabled (threshold={args.reach_threshold}, mode={args.reach_mode}).")
-
     obs, _ = env.get_observations()
     obs = obs.to(runner.device)
     video_frames: list[torch.Tensor] = []
@@ -348,16 +319,11 @@ def main() -> None:
     # cheap-looking low cost, so a silent 0 is exactly the wrong thing to record in a safety table.
     len_buf = torch.zeros(env.num_envs, dtype=torch.long, device=runner.device)
 
-    rta_interventions = 0
     while len(ep_rewards) < args.episodes:
         with torch.inference_mode():
             actions = policy(obs)
             if cbf_filter is not None:
                 actions = cbf_filter.filter(actions, env)
-            if reach_filter is not None:
-                # Critic obs == actor obs for Safety-Gymnasium; match training-time normalization.
-                actions = reach_filter.filter(actions, runner.privileged_obs_normalizer(obs))
-                rta_interventions += int(reach_filter.last_intervention_frac * env.num_envs)
         obs, rewards, dones, infos = env.step(actions)
         obs = obs.to(runner.device)
         rewards = rewards.to(runner.device)
@@ -404,8 +370,6 @@ def main() -> None:
                 args.eval_csv, costs_done, rewards_done, ep_lengths[: args.episodes]
             )
             print(f"[INFO] Per-episode evaluation CSV -> {out}")
-    if reach_filter is not None:
-        print(f"Reachability filter interventions (env-steps): {rta_interventions}")
 
     env.close()
 

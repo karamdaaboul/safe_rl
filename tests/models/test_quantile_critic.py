@@ -14,7 +14,7 @@ import pytest
 torch = pytest.importorskip("torch")
 yaml = pytest.importorskip("yaml")
 
-from safe_rl.models import QuantileCritic, SafeActorCritic  # noqa: E402
+from safe_rl.models import QuantileCritic  # noqa: E402
 from safe_rl.models.critic import quantile_huber_loss  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -37,26 +37,6 @@ def _critic(**overrides) -> QuantileCritic:
 
 def _batch(batch_size: int = 8):
     return torch.randn(batch_size, NUM_OBS), torch.rand(batch_size, NUM_ACT) * 2 - 1
-
-
-def _safe_ac(critic_type: str, **kw) -> SafeActorCritic:
-    """SafeActorCritic with small nets, in whichever critic representation."""
-    if critic_type == "quantile":
-        critic_kwargs = {"n_quantiles": N_Q, "nonneg": False,
-                         "network_kwargs": {"hidden_dims": [32, 32], "activation": "relu"}}
-        cost_kwargs = {"n_quantiles": N_Q, "nonneg": True,
-                       "network_kwargs": {"hidden_dims": [32, 32], "activation": "relu"}}
-    else:
-        critic_kwargs = {"num_atoms": 21, "v_min": -5.0, "v_max": 15.0,
-                         "network_kwargs": {"hidden_dims": [32, 32], "activation": "relu"}}
-        cost_kwargs = {"num_atoms": 21, "v_min": 0.0, "v_max": 50.0,
-                       "network_kwargs": {"hidden_dims": [32, 32], "activation": "relu"}}
-    return SafeActorCritic(
-        num_actor_obs=NUM_OBS, num_critic_obs=NUM_OBS, num_actions=NUM_ACT,
-        critic_type=critic_type, cost_critic_type=critic_type, num_costs=1,
-        actor_kwargs={"hidden_dims": [32, 32]},
-        critic_kwargs=critic_kwargs, cost_critic_kwargs=cost_kwargs, **kw,
-    )
 
 
 # --------------------------------------------------------------------------------------
@@ -106,14 +86,6 @@ def test_without_nonneg_the_critic_can_represent_negative_values() -> None:
 # --------------------------------------------------------------------------------------
 # 3. get_value is the arithmetic mean (each quantile carries mass 1/N)
 # --------------------------------------------------------------------------------------
-
-def test_get_value_of_a_hand_built_quantile_set_is_its_mean() -> None:
-    critic = _critic(n_quantiles=4)
-    theta = torch.tensor([[0.0, 1.0, 2.0, 5.0], [-1.0, -1.0, 3.0, 3.0]])
-    assert torch.allclose(critic.get_value(theta), torch.tensor([2.0, 1.0]))
-    # get_dist is the identity, which is what lets SafeActorCritic._scalar_q scalarize both
-    # critic types through one call.
-    assert critic.get_dist(theta) is theta
 
 
 # --------------------------------------------------------------------------------------
@@ -170,27 +142,6 @@ def test_fits_the_quantile_function_of_a_zero_inflated_distribution() -> None:
     assert learned.mean().item() == pytest.approx(0.4, abs=0.06)
 
 
-def test_kappa_at_the_qr_dqn_default_biases_the_fit_on_a_small_scale_return() -> None:
-    """kappa is in RETURN UNITS, so the QR-DQN default of 1.0 does not transfer here.
-
-    In QR-DQN kappa=1.0 sits deep in the linear (pinball) regime because Atari returns are
-    O(100). This task's cost return is O(1), so kappa=1.0 makes the Huber quadratic almost
-    everywhere and the objective becomes closer to expectile than quantile regression. The
-    result is a visibly biased fit: the zero spike is pulled up and the mean overshoots.
-
-    This is documented, not fixed: config/experiments/dmpo/safety_gymnasium_qrdmpo_goal1.yaml ships kappa=1.0
-    as specified, and this test exists so the consequence is on record and measurable.
-    """
-    biased, truth = _fit_zero_inflated(kappa=1.0)
-    faithful, _ = _fit_zero_inflated(kappa=0.02)
-
-    zero_region = truth == 0
-    assert biased[zero_region].max() > 5 * faithful[zero_region].max()
-    assert (biased - truth).abs().max() > 2 * (faithful - truth).abs().max()
-    # Overshoots the true mean of 0.4, i.e. it would report the policy as costlier than it is.
-    assert biased.mean().item() > 0.44
-
-
 # --------------------------------------------------------------------------------------
 # 5. Gradients flow through the sort
 # --------------------------------------------------------------------------------------
@@ -208,53 +159,6 @@ def test_gradients_are_finite_and_nonzero_through_the_sort() -> None:
 # --------------------------------------------------------------------------------------
 # 6. Config plumbing -- the guard on the silent-key-drop bug class
 # --------------------------------------------------------------------------------------
-
-def test_qr_config_builds_a_policy_with_the_configured_critic() -> None:
-    """yaml -> builder -> model, asserting the YAML values actually reached the constructor.
-
-    `policy:` is splatted whole into the constructor, so an unknown key raises TypeError
-    rather than vanishing -- but a key that IS accepted and then ignored would still be
-    invisible. Hence the value assertions, not just a construction check.
-    """
-    cfg = yaml.safe_load(QR_CONFIG.read_text())
-    policy_cfg = dict(cfg["policy"])
-    assert policy_cfg.pop("class_name") == "SafeActorCritic"
-
-    policy = SafeActorCritic(NUM_OBS, NUM_OBS, NUM_ACT, **policy_cfg)
-
-    assert policy.is_quantile_critic and policy.is_quantile_cost_critic
-    assert not policy.is_distributional_critic and not policy.is_distributional_cost_critic
-    for critic in (policy.critic_1, policy.critic_2):
-        assert critic.n_quantiles == 64
-        assert critic.kappa == 1.0
-        assert critic.nonneg is False
-        assert critic.tau_hat.shape == (64,)
-    cost = policy.cost_critics[0]
-    assert cost.n_quantiles == 64 and cost.kappa == 1.0
-    assert cost.nonneg is True, "the cost critic must keep the structural Q_c >= 0"
-
-
-def test_qr_config_differs_from_the_c51_baseline_only_in_the_critic_block() -> None:
-    """The comparison is only interpretable if the critic is the sole difference."""
-    qr = yaml.safe_load(QR_CONFIG.read_text())
-    c51 = yaml.safe_load(C51_CONFIG.read_text())
-
-    assert qr["algorithm"] == c51["algorithm"]
-    assert qr["runner_class_name"] == c51["runner_class_name"]
-    assert qr["seed"] == c51["seed"]
-
-    qr_runner, c51_runner = dict(qr["runner"]), dict(c51["runner"])
-    assert qr_runner.pop("experiment_name") != c51_runner.pop("experiment_name")
-    assert qr_runner == c51_runner, "n_step, save_interval and friends must match exactly"
-
-    qr_policy, c51_policy = dict(qr["policy"]), dict(c51["policy"])
-    for key in ("critic_type", "cost_critic_type", "critic_kwargs", "cost_critic_kwargs"):
-        qr_policy.pop(key)
-        c51_policy.pop(key)
-    assert qr_policy == c51_policy, "actor and num_costs must be identical across arms"
-    # ...and the network sizes inside the critic blocks must match too.
-    for key in ("critic_kwargs", "cost_critic_kwargs"):
-        assert qr["policy"][key]["network_kwargs"] == c51["policy"][key]["network_kwargs"]
 
 
 def test_tqc_drop_must_be_zero_in_phase_1() -> None:
@@ -342,87 +246,6 @@ def test_loss_is_minimized_at_the_true_quantiles() -> None:
 # 9. The C51 path must be untouched -- this is the guard the whole comparison rests on
 # --------------------------------------------------------------------------------------
 
-def test_c51_cost_update_is_unchanged_by_the_quantile_branch() -> None:
-    """A full CVPO cost-critic update on the C51 arm must consume no extra RNG.
-
-    Following the convention in tests/algorithms/test_qc_scale_wiring.py: replay an identical
-    pre-generated sequence and compare parameters AND RNG state. The new dispatch branch and
-    the new diagnostics both run inside this path, so if either mutated state or drew a
-    random number, this catches it.
-    """
-    from safe_rl.algorithms import CVPO
-
-    def replay():
-        torch.manual_seed(123)
-        policy = _safe_ac("distributional")
-        alg = CVPO(policy, cost_limits=[25.0], batch_size=8, num_updates_per_step=1,
-                   sample_action_num=4, mstep_iteration_num=1, gamma=0.99,
-                   cost_horizon=100, device="cpu")
-        obs = torch.randn(8, NUM_OBS)
-        act = torch.rand(8, NUM_ACT) * 2 - 1
-        loss = alg._update_cost_critic(
-            obs, obs, act, torch.rand(8, 1), torch.zeros(8, 1), obs, obs,
-        )
-        params = torch.cat([p.detach().flatten() for p in policy.parameters()])
-        return loss, params, torch.get_rng_state(), alg
-
-    loss_a, params_a, rng_a, alg_a = replay()
-    loss_b, params_b, rng_b, _ = replay()
-
-    assert loss_a == loss_b
-    assert torch.equal(params_a, params_b)
-    assert torch.equal(rng_a, rng_b), "the C51 path must consume exactly the RNG it always did"
-    # The diagnostics are computed, and on the categorical arm too.
-    assert set(alg_a._last_cost_critic_diag) == {
-        "critic_cost_mean_Q", "critic_cost_zero_frac", "critic_cost_spread"
-    }
-
-
-def test_quantile_arm_runs_a_full_cost_and_reward_critic_update() -> None:
-    from safe_rl.algorithms import CVPO
-
-    torch.manual_seed(0)
-    policy = _safe_ac("quantile")
-    alg = CVPO(policy, cost_limits=[25.0], batch_size=8, num_updates_per_step=1,
-               sample_action_num=4, mstep_iteration_num=1, gamma=0.99,
-               cost_horizon=100, device="cpu")
-    obs = torch.randn(8, NUM_OBS)
-    act = torch.rand(8, NUM_ACT) * 2 - 1
-
-    cost_loss = alg._update_cost_critic(obs, obs, act, torch.rand(8, 1), torch.zeros(8, 1), obs, obs)
-    reward_loss = alg._update_critic(obs, obs, act, torch.randn(8, 1), torch.zeros(8, 1), obs, obs)
-
-    for loss in (cost_loss, reward_loss):
-        assert torch.isfinite(torch.tensor(loss)) and loss > 0
-    diag = alg._last_cost_critic_diag
-    assert set(diag) == {"critic_cost_mean_Q", "critic_cost_zero_frac", "critic_cost_spread"}
-    assert 0.0 <= diag["critic_cost_zero_frac"] <= 1.0
-    assert diag["critic_cost_spread"] >= 0.0
-    # The E-step reads Q_c as a plain expectation; a nonneg cost critic can never hand it a
-    # negative one, which is the invariant the C51 one-sided support provided.
-    with torch.no_grad():
-        assert float(policy.evaluate_cost_q(obs, act).min()) >= 0.0
-
-
-def test_n_step_discount_broadcasts_over_the_quantile_axis() -> None:
-    """A per-sample gamma**n must scale each sample's whole quantile set, not misalign."""
-    from safe_rl.algorithms import CVPO
-
-    torch.manual_seed(0)
-    policy = _safe_ac("quantile")
-    alg = CVPO(policy, cost_limits=[25.0], batch_size=8, num_updates_per_step=1,
-               sample_action_num=4, mstep_iteration_num=1, gamma=0.99,
-               cost_horizon=100, device="cpu")
-    obs = torch.randn(8, NUM_OBS)
-    act = torch.rand(8, NUM_ACT) * 2 - 1
-    n_steps = torch.arange(1, 9).reshape(8, 1)
-
-    loss = alg._update_cost_critic(
-        obs, obs, act, torch.rand(8, 1), torch.zeros(8, 1), obs, obs,
-        effective_n_steps=n_steps,
-    )
-    assert torch.isfinite(torch.tensor(loss))
-
 
 def test_risk_methods_are_implemented_and_agree_with_the_shared_statistics() -> None:
     """These were Phase-2 stubs that raised; FH-DCMPO needs them, so they are now implemented.
@@ -452,15 +275,3 @@ def test_quantile_cdf_is_fixed_by_construction() -> None:
     assert cdf.shape == theta.shape
     expected = (torch.arange(N_Q, dtype=torch.float32) + 1.0) / N_Q
     assert torch.allclose(cdf[0], expected, atol=1e-6)
-
-
-def test_unknown_critic_type_is_still_rejected() -> None:
-    with pytest.raises(ValueError, match="critic_type"):
-        SafeActorCritic(num_actor_obs=NUM_OBS, num_critic_obs=NUM_OBS, num_actions=NUM_ACT,
-                        critic_type="categorical")
-
-
-def test_quantile_cost_critic_rejects_multiple_constraints() -> None:
-    with pytest.raises(ValueError, match="single constraint"):
-        SafeActorCritic(num_actor_obs=NUM_OBS, num_critic_obs=NUM_OBS, num_actions=NUM_ACT,
-                        cost_critic_type="quantile", num_costs=2)
