@@ -124,6 +124,28 @@ training, 2 seeds; on-policy methods 4096 envs × 32 steps × 800 iterations, Sa
 With a deterministic (mean-action) policy, some methods go over the budget on one task (PPOL_PID,
 FOCOPS and SafeSAC on Reacher; CUP and PCRPO on Circle).
 
+Learning curves: episode return (cumulative reward) and episode cost (cumulative cost) per method
+over training, mean of the seeds; the dashed line is the cost limit. Regenerate with
+`python scripts/bench/plot_crax_bench.py logs/crax_bench --out_dir docs/images`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/crax_goal_point_dark.png">
+  <img alt="Point Goal (level 1): episode return and episode cost per method over training, with the cost limit 25"
+       src="docs/images/crax_goal_point.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/crax_reacher_dark.png">
+  <img alt="Reacher (level 1): episode return and episode cost per method over training, with the cost limit 25"
+       src="docs/images/crax_reacher.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/crax_circle_point_dark.png">
+  <img alt="Point Circle (level 1): episode return and episode cost per method over training, with the cost limit 25"
+       src="docs/images/crax_circle_point.png">
+</picture>
+
 ## Package layout
 
 ```
