@@ -65,6 +65,7 @@ class PPOL_PID(PPO):
         # Constraint parameters
         lambda_init: Optional[List[float]] = None,  # Initial Lagrangian multipliers
         lambda_max: float = 100.0,  # Maximum Lagrangian multiplier value
+        pid_i_max: Optional[float] = None,  # Anti-windup cap on the integral term (None: uncapped)
         sum_norm: bool = True,  # Apply sum normalization (OmniSafe default)
         diff_norm: bool = False,  # Apply diff normalization (clips to [0, 1])
         # Backward compatibility
@@ -106,6 +107,10 @@ class PPOL_PID(PPO):
         # PID controller parameters (OmniSafe-style)
         self.kp, self.ki, self.kd = lagrangian_pid
         self.lambda_max = lambda_max
+        # Without a cap, a long early violation (cost many times the limit) winds the integral up
+        # far past what the constraint needs; it then unwinds by only Ki * (limit - cost) per
+        # iteration, so λ stays at its maximum long after the cost is back under the limit.
+        self.pid_i_max = pid_i_max
         self.sum_norm = sum_norm
         self.diff_norm = diff_norm
 
@@ -233,6 +238,8 @@ class PPOL_PID(PPO):
             # === Integral term (I) ===
             # Accumulate Ki * delta directly (OmniSafe style)
             self.pid_i[cost_idx] = max(0.0, self.pid_i[cost_idx] + delta * self.ki)
+            if self.pid_i_max is not None:
+                self.pid_i[cost_idx] = min(self.pid_i[cost_idx], self.pid_i_max)
             # Apply diff_norm clipping if enabled
             if self.diff_norm:
                 self.pid_i[cost_idx] = max(0.0, min(1.0, self.pid_i[cost_idx]))

@@ -1,0 +1,87 @@
+# SafeMjx copy of config/crax/fppo.yaml: same settings; costs rescaled so each task's budget reads as 25.
+# Feasibility-projected PPO: PPO predictor step, then a KL-bounded feasibility projection.
+#   python scripts/train/train_safety_gymnasium.py --env_id SafeMjx-WalkerWalk \
+#       --num_envs 4096 --device cuda:0 --config config/crax/fppo.yaml --cost_limits 25
+algorithm:
+  class_name: FPPO
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  entropy_coef: 0.005
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  desired_kl: 0.01
+  schedule: adaptive
+  cost_loss_coef: 1.0
+  use_clipped_cost_loss: false
+  delta_kl: 0.01
+  predictor_desired_kl: 0.01
+  predictor_kl_hard_limit: 0.05
+  step_size: 1.0
+  backtrack_coeff: 0.5
+  max_backtracks: 10
+  projection_eps: 1.0e-8
+  # The corrector QP compares the episodic slack d - J_c with the per-step surrogate gradient; without
+  # a horizon the slack is ~T times too large, so the corrector idled until J_c > d and then ran to its
+  # KL limit along the pure cost gradient (four CRAX runs: 29.3/49.2 with the stuck default
+  # curriculum, 10.5/18.6 at a fixed limit, 1.1/6.8 and 2.3/6.1 with a working curriculum).
+  # corrector_budget_horizon puts the slack in per-step units (resolved from the env by the train script).
+  corrector_budget_horizon: episode_length
+  corrector_kl_limit: 0.02
+  # Fisher-metric correction: the minimal-KL step F^-1 a instead of a. The Euclidean step removed
+  # 37-98% of the predictor's reward gain on Goal and needed 4-12x the KL limit on Reacher.
+  corrector_metric: fisher
+  # Correct the action mean only; the noise std moves with the predictor. Otherwise the correction
+  # inflates the noise on Circle (more noise = fewer boundary exits) until the cost gradient is noise.
+  corrector_moves_std: false
+  # Shrink the reward step before the correction, so the predictor cannot outrun a KL-limited correction.
+  corrector_line_search: feasibility_first
+  # Integral action on the target (removes the steady over-shoot of the linear model), with anti-windup.
+  corrector_integral_gain: 0.1
+  corrector_integral_error_clip: 5.0
+  corrector_integral_max: 12.5
+  adaptive_constraint_curriculum: false
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+  cost_critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800             # x 4096 envs x 32 steps = 105M env steps
+  empirical_normalization: true
+  save_interval: 100
+  cost_signal: rollout_rate        # current-policy episodic cost; see OnPolicyRunner
+  experiment_name: safe_mjx_fppo
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_safe_mjx
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  kwargs:
+    cost_rescale_to: 25.0          # task budget (100, Go1: 20) -> 25; logs keep the native cost as cost_native

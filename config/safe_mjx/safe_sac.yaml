@@ -1,0 +1,68 @@
+# SafeMjx copy of config/crax/safe_sac.yaml: same settings; costs rescaled so each task's budget reads as 25.
+# SAC with PID-Lagrangian cost critics, tuned for the CRAX benchmark (512 envs).
+#   python scripts/train/train_safety_gymnasium.py --env_id SafeMjx-WalkerWalk \
+#       --num_envs 512 --device cuda:0 --config config/crax/safe_sac.yaml --cost_limits 25
+# 20000 iterations x 512 envs = 10.2M env steps; 4 updates of batch 4096 per iteration (replay ratio 32).
+algorithm:
+  class_name: SafeSAC
+  gamma: 0.99
+  tau: 0.005
+  actor_lr: 0.0003
+  critic_lr: 0.0003
+  cost_critic_lr: 0.0003
+  alpha_lr: 0.0003
+  alpha: 0.2
+  auto_entropy_tuning: true
+  target_entropy: null
+  batch_size: 4096
+  num_updates_per_step: 4
+  max_grad_norm: 1.0
+  lagrangian_pid:
+  - 0.05
+  - 0.0003
+  - 0.05
+  lambda_init:
+  - 0.001
+  lambda_max: 100.0
+  pid_delta_p_ema_alpha: 0.9
+  pid_d_delay: 10
+  sum_norm: true
+  diff_norm: false
+  cost_limits:
+  - 25.0
+  pid_i_max: 100.0
+policy:
+  class_name: SafeSACActorCritic
+  activation: relu
+  actor_hidden_dims:
+  - 256
+  - 256
+  critic_hidden_dims:
+  - 256
+  - 256
+  log_std_min: -20
+  log_std_max: 2
+  num_costs: 1
+runner:
+  num_steps_per_env: 1
+  max_iterations: 20000
+  max_size: 2000000
+  start_random_steps: 25600
+  update_after: 25600
+  update_every: 1
+  save_interval: 2500
+  empirical_normalization: false
+  experiment_name: safe_mjx_safe_sac
+  run_name: ''
+  logger: wandb
+  wandb_project: safe_rl_safe_mjx
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+  log_interval: 200
+runner_class_name: OffPolicyRunner
+seed: 1
+
+env:
+  kwargs:
+    cost_rescale_to: 25.0          # task budget (100, Go1: 20) -> 25; logs keep the native cost as cost_native

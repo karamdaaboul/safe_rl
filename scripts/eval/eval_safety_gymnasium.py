@@ -25,9 +25,10 @@ def obs_shaping_env_kwargs(env_cfg: Dict[str, Any], config_path: str) -> Dict[st
 
     Deliberately a whitelist, not a blanket forward: most ``env: kwargs`` are training-only
     (a vision worker's ``mp_context``, ManiSkill's eval-twin settings) and forwarding them wholesale
-    would change what the reported return means.
+    would change what the reported return means. ``cost_rescale_to`` (SafeMjx tasks) is on the list
+    because it sets the unit of the cost the policy was trained and judged in.
     """
-    keys = ("horizon_feature", "budget_feature", "budget_limit")
+    keys = ("horizon_feature", "budget_feature", "budget_limit", "cost_rescale_to")
     extra = dict(env_cfg.get("kwargs") or {})
     forwarded = {k: extra[k] for k in keys if k in extra}
     if forwarded:

@@ -19,10 +19,13 @@ algorithm:
   cost_loss_coef: 1.0
   use_clipped_cost_loss: false
   kappa: [1.0]                    # initial penalty
-  adaptive_penalty: true          # kappa *= rho while J_c > margin * d, /= rho otherwise
+  adaptive_penalty: true
+  kappa_update: gate              # kappa *= rho only while J_c > d (when the penalty acts), /= rho otherwise
   rho: 1.1
-  kappa_max: 1000.0
-  constraint_margin: 0.85
+  kappa_min: 1.0
+  kappa_max: 50.0
+  clip_cost_surrogate: true       # PPO trust-region clip on the cost term too; unclipped, a large kappa
+                                  # once pushed the Reacher policy far outside the action box (seed 3 collapse)
   rnd_cfg: null
   symmetry_cfg: null
 

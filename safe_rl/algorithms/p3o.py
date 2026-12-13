@@ -55,6 +55,9 @@ class P3O(PPO):
         use_clipped_cost_loss: bool = True,
         rho: float = 1.5,
         kappa_max: float = 1000.0,
+        kappa_min: float = 0.1,
+        kappa_update: str = "early",
+        clip_cost_surrogate: bool = False,
         adaptive_penalty: bool = True,
         constraint_margin: float = 0.85,
         cvar_alpha: Optional[float] = None,
@@ -190,6 +193,18 @@ class P3O(PPO):
         # Adaptive penalty parameters
         self.rho = rho  # Penalty factor multiplier (ρ > 1)
         self.kappa_max = kappa_max  # Maximum penalty factor
+        self.kappa_min = kappa_min  # Floor κ decays to while the constraint holds
+        # When κ grows. "early": on a violation, or above constraint_margin·d while the cost
+        # trends up (the original rule). "gate": only while the cost is above d, which is exactly
+        # when the ReLU penalty acts. With "early", κ can grow for hundreds of iterations while the
+        # penalty is switched off (cost between margin·d and d), then hit the policy at full size
+        # the first time the cost crosses d.
+        if kappa_update not in ("early", "gate"):
+            raise ValueError(f"kappa_update must be 'early' or 'gate'; got {kappa_update!r}")
+        self.kappa_update = kappa_update
+        # Clip the cost surrogate to the PPO trust region (pessimistic bound, as for the reward).
+        # Unclipped, a large κ can push the action ratio arbitrarily far in one update.
+        self.clip_cost_surrogate = clip_cost_surrogate
         self.adaptive_penalty = adaptive_penalty
         self.constraint_margin = constraint_margin  # Margin for early constraint violation detection
 
@@ -322,7 +337,9 @@ class P3O(PPO):
         """
         Symmetric multiplicative κ update:
             violation  → κ ← min(κ · ρ,   κ_max)
-            safe       → κ ← max(κ / ρ,   0.1)
+            safe       → κ ← max(κ / ρ,   κ_min)
+
+        What counts as a violation is set by ``kappa_update`` (see __init__).
 
         Growth and decay use the same ρ, so alternating states cancel exactly
         (ρ · 1/ρ = 1). This prevents the ratchet explosion of the previous
@@ -331,13 +348,16 @@ class P3O(PPO):
         if not self.adaptive_penalty:
             return
 
-        violations = self.constraint_violation_detected(current_costs, cost_advantages_batch)
+        if self.kappa_update == "gate":
+            violations = [float(current_costs[i]) > self.cost_limits[i] for i in range(self.num_costs)]
+        else:
+            violations = self.constraint_violation_detected(current_costs, cost_advantages_batch)
 
         for cost_idx, violation_detected in enumerate(violations):
             if violation_detected:
                 self.kappa[cost_idx] = min(self.kappa[cost_idx] * self.rho, self.kappa_max)
             else:
-                self.kappa[cost_idx] = max(self.kappa[cost_idx] / self.rho, 0.1)
+                self.kappa[cost_idx] = max(self.kappa[cost_idx] / self.rho, self.kappa_min)
 
     def _update_policy(self, batch: Tuple, current_costs: Optional[List[torch.Tensor]] = None) -> Dict[str, float]:
         """
@@ -461,7 +481,14 @@ class P3O(PPO):
                 # cost violation over the cost horizon, and Jc is in the cost-return space, so it must
                 # use the cost discount. With gamma=0.99 vs gamma_cost=0.97 the anchor is 3× larger,
                 # which is what makes the ReLU gate open reliably during violations.
-                surrogate_cost_loss = (torch.squeeze(cost_advantages_batch[:, cost_idx]) * ratio).mean()
+                cost_adv = torch.squeeze(cost_advantages_batch[:, cost_idx])
+                if self.clip_cost_surrogate:
+                    # Cost is minimised, so the pessimistic bound is the max of the two terms.
+                    surrogate_cost_loss = torch.max(
+                        cost_adv * ratio, cost_adv * torch.clamp(ratio, 1.0 - self.clip_param, 1.0 + self.clip_param)
+                    ).mean()
+                else:
+                    surrogate_cost_loss = (cost_adv * ratio).mean()
                 gate_input = surrogate_cost_loss + (1.0 - self.gamma_cost) * Jc
                 if cvar_anchor_per_cost is not None:
                     gate_input = gate_input + self.cvar_gate_coef * cvar_anchor_per_cost[cost_idx]

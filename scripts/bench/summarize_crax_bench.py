@@ -14,6 +14,10 @@ A method "meets the budget" when its mean episodic cost is at most the limit (25
 "≈" when it is within 5% above it: methods that track the limit land on either side of it from
 run to run, as the paper's do (P3O 25.2, FOCOPS 25.1). Reference numbers are the CRAX paper's
 level-1 results (500M steps, 10 seeds).
+
+SafeMjx runs train on costs rescaled so the task's budget reads as ``--cost_limit``; their logs also
+carry the episode cost in the task's own unit ("Mean episode cost_native"). When present, every
+cost and the limit are reported in that native unit (e.g. budget 100, Go1 20).
 """
 
 from __future__ import annotations
@@ -66,11 +70,11 @@ PAPER_ALIAS = {"pcrpo": "crpo"}
 
 
 ITER = re.compile(r"Learning iteration (\d+)/(\d+)")
-METRIC = re.compile(r"Mean episode (reward|cost): (-?[\d.]+(?:e-?\d+)?)")
+METRIC = re.compile(r"Mean episode (reward|cost|cost_native): (-?[\d.]+(?:e-?\d+)?)")
 
 
-def final_window(train_log: Path, frac: float) -> tuple[float, float] | None:
-    """Mean logged episode (reward, cost) over the last ``frac`` of iterations, or None."""
+def final_window(train_log: Path, frac: float) -> tuple[float, float, float | None] | None:
+    """Mean logged episode (reward, cost, native cost or None) over the last ``frac`` of iterations."""
     if not train_log.exists():
         return None
     rows: list[tuple[int, dict[str, float]]] = []
@@ -86,7 +90,27 @@ def final_window(train_log: Path, frac: float) -> tuple[float, float] | None:
     tail = [v for it, v in rows if it >= (1.0 - frac) * total and {"reward", "cost"} <= v.keys()]
     if not tail:
         return None
-    return statistics.mean(v["reward"] for v in tail), statistics.mean(v["cost"] for v in tail)
+    native = [v["cost_native"] for v in tail if "cost_native" in v]
+    return (
+        statistics.mean(v["reward"] for v in tail),
+        statistics.mean(v["cost"] for v in tail),
+        statistics.mean(native) if len(native) == len(tail) else None,
+    )
+
+
+def native_scale(train_log: Path) -> float:
+    """Native cost per logged cost unit (1.0 unless the run logged ``cost_native``)."""
+    pairs: list[tuple[float, float]] = []
+    current: dict[str, float] = {}
+    for line in train_log.read_text(errors="replace").splitlines() if train_log.exists() else []:
+        if ITER.search(line):
+            current = {}
+        elif m := METRIC.search(line):
+            current[m.group(1)] = float(m.group(2))
+            if {"cost", "cost_native"} <= current.keys() and current["cost"] > 0:
+                pairs.append((current["cost_native"], current["cost"]))
+                current = {}
+    return statistics.median(n / c for n, c in pairs) if pairs else 1.0
 
 
 def fmt(values: list[float]) -> str:
@@ -117,20 +141,25 @@ def main() -> None:
         if args.methods is None or method in args.methods:
             r = json.loads(path.read_text())
             window = final_window(path.parent / "train.log", args.last_frac)
+            scale = native_scale(path.parent / "train.log")
+            r["scale"] = scale
+            r["cost"] = r["cost"] * scale  # deterministic eval cost, logged in the training unit
             if window is not None:
-                r["train_reward"], r["train_cost"] = window
+                r["train_reward"], r["train_cost"] = window[0], window[1] * scale
             groups[(task, method)].append(r)
 
-    def verdict(costs: list[float]) -> str:
+    def verdict(costs: list[float], limit: float) -> str:
         if not costs:
             return "-"
         mean_cost = statistics.mean(costs)
-        return "yes" if mean_cost <= args.cost_limit else "≈" if mean_cost <= 1.05 * args.cost_limit else "no"
+        return "yes" if mean_cost <= limit else "≈" if mean_cost <= 1.05 * limit else "no"
 
     lines = []
     for task in sorted({t for t, _ in groups}):
+        scales = [r["scale"] for (t, _), runs in groups.items() if t == task for r in runs]
+        limit = args.cost_limit * statistics.median(scales)
         lines += [
-            f"### {task}",
+            f"### {task} (cost limit {limit:g})",
             "",
             (
                 f"| method | seeds | train reward (last {args.last_frac:.0%}) | train cost | ≤ budget (train)"
@@ -152,8 +181,8 @@ def main() -> None:
                 ref_s = f"{ref[0]:.1f} / {ref[1]:.1f} ({alias})"
             lines.append(
                 f"| {method} | {len(runs)} | {fmt([r['train_reward'] for r in runs if 'train_reward' in r])} | "
-                f"{fmt(train_costs)} | {verdict(train_costs)} | {fmt([r['reward'] for r in runs])} | "
-                f"{fmt(costs)} | {verdict(costs)} | {ref_s} |"
+                f"{fmt(train_costs)} | {verdict(train_costs, limit)} | {fmt([r['reward'] for r in runs])} | "
+                f"{fmt(costs)} | {verdict(costs, limit)} | {ref_s} |"
             )
         lines.append("")
     text = "\n".join(lines)

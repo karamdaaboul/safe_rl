@@ -1,0 +1,65 @@
+# SafeMjx copy of config/crax/cpo.yaml: same settings; costs rescaled so each task's budget reads as 25.
+# Constrained Policy Optimization (Achiam et al. 2017): trust-region step with a cost constraint.
+#   python scripts/train/train_safety_gymnasium.py --env_id SafeMjx-WalkerWalk \
+#       --num_envs 4096 --device cuda:0 --config config/crax/cpo.yaml --cost_limits 25
+algorithm:
+  class_name: CPO
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  entropy_coef: 0.005
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  schedule: fixed                 # the actor takes one natural-gradient step; epochs train the critics
+  cost_value_loss_coef: 1.0
+  gamma_cost: 0.99
+  target_kl: 0.01
+  cg_iters: 10
+  cg_damping: 0.1
+  backtrack_coeff: 0.8
+  max_backtracks: 15
+  fvp_sample_freq: 1
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+  cost_critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800             # x 4096 envs x 32 steps = 105M env steps
+  empirical_normalization: true
+  save_interval: 100
+  cost_signal: rollout_rate        # current-policy episodic cost; see OnPolicyRunner
+  experiment_name: safe_mjx_cpo
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_safe_mjx
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  kwargs:
+    cost_rescale_to: 25.0          # task budget (100, Go1: 20) -> 25; logs keep the native cost as cost_native

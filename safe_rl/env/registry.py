@@ -10,6 +10,7 @@ def make_env(env_id: str, num_envs: int | None = None, **kwargs: Any) -> VecEnv:
 
     Safety-Gymnasium ids (``Safety*``) are built directly by the wrapper.
     CRAX ids (``Crax-<env_name>[-L<level>]``, e.g. ``Crax-safe_goal_point-L1``) run on the GPU in JAX.
+    Safe MuJoCo Playground ids (``SafeMjx-<Task>``, e.g. ``SafeMjx-CartpoleSwingup``) do too.
     mjlab ids (``Mjlab*``/``Unitree*``, and other registered mjlab tasks such
     as ``Ant-*``) expect a pre-built mjlab env passed as ``env=`` in ``kwargs``
     — this mirrors the current ``MjlabVecEnv`` contract. Any id that arrives
@@ -38,6 +39,11 @@ def make_env(env_id: str, num_envs: int | None = None, **kwargs: Any) -> VecEnv:
             if not kwargs.get(key):
                 kwargs.pop(key, None)
         return CraxVecEnv(env_id=env_id, num_envs=num_envs, **kwargs)
+
+    if env_id.startswith("SafeMjx-"):
+        from .safe_playground_vec_env import SafePlaygroundVecEnv
+
+        return SafePlaygroundVecEnv(env_id=env_id, num_envs=num_envs, **kwargs)
 
     if env_id.startswith("Brax"):
         from .brax_vec_env import BraxVecEnv

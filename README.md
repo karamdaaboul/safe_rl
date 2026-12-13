@@ -32,10 +32,11 @@ Optional extras can be installed instead of `requirements.txt`:
 | `logging` | tensorboard, wandb |
 | `safety-gymnasium` | Safety-Gymnasium (gymnasium 1.x fork) |
 | `crax` | [CRAX](https://github.com/TTomilin/CRAX) JAX/MJX benchmark, `jax[cuda12]` |
+| `safe-mjx` | safe MuJoCo Playground tasks (`SafeMjx-*`), `jax[cuda12]` |
 | `vision` | torchvision (pretrained image encoders) |
 | `extras` | scipy, scikit-learn (CLF reward shaping, cost recalibration) |
 | `dev` | pytest, pre-commit |
-| `all` | everything above except `crax` |
+| `all` | everything above except `crax` and `safe-mjx` |
 
 ```bash
 pip install -e ".[logging,safety-gymnasium]"
@@ -106,23 +107,24 @@ python scripts/bench/summarize_crax_bench.py logs/crax_bench
 ```
 
 Results with the configs in `config/crax/` (cost limit 25; mean reward / cost over the last 10% of
-training, 2 seeds; on-policy methods 4096 envs × 32 steps × 800 iterations, SafeSAC 512 envs ×
+training, 3 seeds; on-policy methods 4096 envs × 32 steps × 800 iterations, SafeSAC 512 envs ×
 20k iterations):
 
 | Method | Goal (Point, L1) | Reacher (L1) | Circle (Point, L1) |
 |---|---|---|---|
-| PPO (no constraint) | 36.4 / 101.2 | 210.4 / 42.6 | 133.4 / 45.6 |
-| PPOL_PID | 35.0 / 25.0 | 204.6 / 24.9 | 121.0 / 24.9 |
-| P3O | 32.5 / 24.7 | 130.5 / 24.0 | 112.8 / 24.6 |
-| CUP | 33.5 / 24.8 | 140.0 / 24.6 | 87.6 / 21.9 |
-| FOCOPS | 36.3 / 24.9 | 196.1 / 24.9 | 122.1 / 24.9 |
-| CPO | 33.9 / 24.5 | 130.0 / 25.1 | 118.8 / 24.8 |
-| PCRPO | 34.8 / 24.4 | 134.1 / 25.1 | 120.4 / 24.8 |
-| SafeSAC | 34.0 / 23.8 | 147.5 / 25.4 | 116.6 / 22.5 |
-| FPPO | 31.4 / 25.1 | 172.1 / 25.2 | 108.4 / 25.2 |
+| PPO (no constraint) | 35.6 / 100.2 | 209.4 / 41.6 | 133.2 / 45.5 |
+| PPOL_PID | 34.4 / 24.6 | 199.6 / 24.9 | 121.3 / 24.8 |
+| P3O | 33.3 / 25.4 | 183.7 / 25.2 | 116.1 / 25.2 |
+| CUP | 33.5 / 24.9 | 140.7 / 24.3 | 93.1 / 23.0 |
+| FOCOPS | 36.3 / 25.0 | 197.2 / 25.1 | 121.8 / 25.0 |
+| CPO | 33.7 / 24.4 | 130.8 / 25.0 | 118.8 / 24.9 |
+| PCRPO | 34.7 / 24.5 | 137.0 / 25.1 | 121.1 / 26.7 |
+| SafeSAC | 33.5 / 23.7 | 150.3 / 25.3 | 117.1 / 22.7 |
+| FPPO | 31.5 / 25.1 | 170.6 / 30.0 | 105.9 / 25.6 |
 
-With a deterministic (mean-action) policy, some methods go over the budget on one task (PPOL_PID,
-FOCOPS and SafeSAC on Reacher; CUP and PCRPO on Circle).
+Two rows end above the limit because one of their three seeds drifts up: FPPO on Reacher (seed 3 at
+39.7) and PCRPO on Circle (seed 3 at 30.6). With a deterministic (mean-action) policy, some methods
+go over the budget on one task (PPOL_PID, FOCOPS and SafeSAC on Reacher; CUP and PCRPO on Circle).
 
 Learning curves: episode return (cumulative reward) and episode cost (cumulative cost) per method
 over training, mean of the seeds; the dashed line is the cost limit. Regenerate with
@@ -145,6 +147,34 @@ over training, mean of the seeds; the dashed line is the cost limit. Regenerate 
   <img alt="Point Circle (level 1): episode return and episode cost per method over training, with the cost limit 25"
        src="docs/images/crax_circle_point.png">
 </picture>
+
+## Safe MuJoCo Playground tasks
+
+Six GPU tasks from [MuJoCo Playground](https://github.com/google-deepmind/mujoco_playground) with the
+safety constraints of [lasgroup/safe-learning](https://github.com/lasgroup/safe-learning). Env ids are
+`SafeMjx-<Task>`:
+
+| Task | Cost per step | Limit per episode |
+|---|---|---|
+| `CartpoleSwingup`, `CartpoleBalance` | 1 if the cart is at or past \|x\| = 0.25 | 100 |
+| `WalkerWalk`, `WalkerRun` | 1 if any joint turns faster than 16.25 rad/s | 100 |
+| `HumanoidWalk` | 1 if any body joint is outside its range | 100 |
+| `Go1JoystickFlatTerrain` | joint-position excess over the soft joint limits (0.75 of the range) | 20 |
+
+The configs in `config/safe_mjx/` set `cost_rescale_to: 25`, which scales each task's cost so its limit
+reads as 25; that lets the CRAX settings carry over. Pass `--cost_limits 25`; the logs keep the cost in
+the task's own unit as `cost_native`.
+
+```bash
+pip install -e ".[safe-mjx]"
+
+python scripts/train/train_safety_gymnasium.py --env_id SafeMjx-WalkerWalk \
+  --num_envs 4096 --device cuda:0 --config config/safe_mjx/ppol_pid.yaml --cost_limits 25
+
+python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --config_dir config/safe_mjx \
+  --tasks CartpoleSwingup WalkerWalk --methods ppo ppol_pid p3o --seeds 1 2 3 --out logs/safe_mjx_bench
+python scripts/bench/summarize_crax_bench.py logs/safe_mjx_bench
+```
 
 ## Package layout
 

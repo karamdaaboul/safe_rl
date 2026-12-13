@@ -46,6 +46,8 @@ safety-gymnasium = [
   "gymnasium>=1.1.1,<1.4",  # the fork's async vector env predates the gymnasium 1.4 worker API
 ]
 crax = ["crax-bench", "jax[cuda12]", "gymnasium>=1.1.1,<1.4"]
+# Safe MuJoCo Playground tasks (SafeMjx-*): the versions the README results were trained with.
+safe-mjx = ["playground==0.0.5", "mujoco==3.11.0", "mujoco-mjx==3.11.0", "brax==0.12.5", "jax[cuda12]==0.6.0"]
 vision = ["torchvision"]
 extras = ["scipy", "scikit-learn"]
 dev = ["pytest", "pre-commit"]

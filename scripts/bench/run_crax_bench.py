@@ -13,6 +13,10 @@ Re-running skips jobs whose ``result.json`` exists, so the queue can be stopped 
     python scripts/bench/run_crax_bench.py --tasks safe_goal_point-L1 \\
         --methods ppo ppol_pid p3o cup focops cpo pcrpo fppo --seeds 1 2 3 --parallel 3
 
+The safe MuJoCo Playground tasks run the same way, e.g.
+``--env_prefix SafeMjx- --config_dir config/safe_mjx --tasks CartpoleSwingup WalkerWalk``
+(those configs rescale each task's cost so its limit reads as the default ``--cost_limit 25``).
+
 Summarise with ``python scripts/bench/summarize_crax_bench.py <out>``.
 """
 
@@ -68,7 +72,7 @@ def train_cmd(job: Job, args: argparse.Namespace) -> list[str]:
         args.python,
         "scripts/train/train_safety_gymnasium.py",
         "--env_id",
-        f"Crax-{job.task}",
+        f"{args.env_prefix}{job.task}",
         "--num_envs",
         str(num_envs),
         "--device",
@@ -97,7 +101,7 @@ def eval_cmd(job: Job, ckpt: Path, args: argparse.Namespace) -> list[str]:
         args.python,
         "scripts/eval/eval_safety_gymnasium.py",
         "--env_id",
-        f"Crax-{job.task}",
+        f"{args.env_prefix}{job.task}",
         "--num_envs",
         str(args.eval_episodes),
         "--episodes",
@@ -152,7 +156,12 @@ def start(job: Job, cmd: list[str], log_name: str, env: dict) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--tasks", nargs="+", default=["safe_goal_point-L1"], help="CRAX ids without the 'Crax-' prefix.")
+    p.add_argument("--tasks", nargs="+", default=["safe_goal_point-L1"], help="Env ids without the --env_prefix.")
+    p.add_argument(
+        "--env_prefix",
+        default="Crax-",
+        help="Env id prefix: Crax- (CRAX) or SafeMjx- (safe MuJoCo Playground tasks, e.g. CartpoleSwingup).",
+    )
     p.add_argument("--methods", nargs="+", required=True, help="Config names under --config_dir.")
     p.add_argument("--seeds", nargs="+", type=int, default=[1])
     p.add_argument("--parallel", type=int, default=2, help="Concurrent jobs (each ~3.5 GB RAM).")

@@ -1,0 +1,68 @@
+# SafeMjx copy of config/crax/focops.yaml: same settings; costs rescaled so each task's budget reads as 25.
+# First-Order Constrained Optimization in Policy Space (Zhang et al. 2020).
+#   python scripts/train/train_safety_gymnasium.py --env_id SafeMjx-WalkerWalk \
+#       --num_envs 4096 --device cuda:0 --config config/crax/focops.yaml --cost_limits 25
+algorithm:
+  class_name: FOCOPS
+  normalize_advantage_per_mini_batch: true   # unit-std A_r and A_c (A_c is raw-scale otherwise)
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  entropy_coef: 0.005
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  desired_kl: 0.01
+  schedule: adaptive
+  focops_lam: 1.5
+  focops_eta: 0.02
+  nu_lr: 0.01
+  nu_max: 2.0
+  nu_init: 0.0
+  c_gamma: 0.99
+  c_gae_lam: 0.95
+  cost_loss_coef: 1.0
+  use_clipped_cost_loss: true
+  l2_reg: 0.0
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+  cost_critic_kwargs:
+    hidden_dims: [256, 256]
+    activation: elu
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800             # x 4096 envs x 32 steps = 105M env steps
+  empirical_normalization: true
+  save_interval: 100
+  cost_signal: rollout_rate        # current-policy episodic cost; see OnPolicyRunner
+  experiment_name: safe_mjx_focops
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_safe_mjx
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  kwargs:
+    cost_rescale_to: 25.0          # task budget (100, Go1: 20) -> 25; logs keep the native cost as cost_native

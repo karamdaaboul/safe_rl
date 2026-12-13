@@ -1,0 +1,284 @@
+"""Safe MuJoCo Playground VecEnv: the GPU tasks of ``safe_playground_tasks`` behind the safe_rl API.
+
+Env ids are ``SafeMjx-<Task>``, e.g. ``SafeMjx-CartpoleSwingup`` or ``SafeMjx-WalkerRun``; the task
+list and the cost of each is in :mod:`safe_rl.env.safe_playground_tasks`. Physics runs in JAX/MJX
+on the GPU; observations, rewards and costs cross into torch through dlpack.
+
+Same contract as :class:`~safe_rl.env.crax_vec_env.CraxVecEnv`:
+
+- Actions are clipped to ``[-1, 1]``.
+- ``extras["costs"]`` is the per-step cost; ``cost_limits`` are undiscounted per-episode sums.
+- ``extras["time_outs"]`` marks time-limit ends; ``extras["final_observation"]`` is every env's
+  observation before auto-reset, so off-policy runners bootstrap time-outs from the real last state.
+- Finished episodes report undiscounted ``reward``, ``cost`` and ``length`` in ``extras["log"]``.
+- ``cost_rescale_to`` scales every cost so the task's own budget (e.g. 100) becomes the given value
+  (e.g. 25), which lets settings tuned for one budget carry over. ``cost_limits`` are then in the
+  rescaled unit; ``extras["log"]["cost_native"]`` keeps the episode cost in the task's own unit.
+- ``episode_length_buf`` writes reach the simulator's step counter, so training scripts can start
+  envs at random points of their first episode (``supports_random_episode_start``).
+- Tasks with a privileged critic observation (Go1: ``privileged_state``) put it in
+  ``extras["observations"]["critic"]``.
+
+Each env restarts from its own first reset state after every episode (the Brax/Playground
+``AutoResetWrapper`` behaviour, also CRAX's).
+
+JAX allocates GPU memory lazily here (``XLA_PYTHON_CLIENT_PREALLOCATE=false``) so it can share the
+device with torch; set the variable yourself before importing JAX to override.
+"""
+
+from __future__ import annotations
+
+import os
+import torch
+from typing import Any
+
+from .vec_env import VecEnv
+
+ENV_ID_PREFIX = "SafeMjx-"
+# Options of the Safety-Gymnasium adapter that the shared train/eval scripts always pass.
+_SG_FEATURE_SWITCHES = frozenset(
+    {
+        "render_mode",
+        "geom_margin",
+        "goal_pseudo_terminal",
+        "cost_limit_curriculum",
+        "risk_modes",
+        "cbf_state",
+        "vision",
+        "horizon_feature",
+        "budget_feature",
+    }
+)
+_SG_FEATURE_PARAMS = frozenset({"geom_margin_d_safe", "geom_margin_min", "vision_size", "mp_context", "budget_limit"})
+
+
+def parse_safe_playground_env_id(env_id: str) -> str:
+    """``SafeMjx-<Task>`` -> ``<Task>``."""
+    if not env_id.startswith(ENV_ID_PREFIX) or len(env_id) == len(ENV_ID_PREFIX):
+        raise ValueError(f"Safe playground env ids look like 'SafeMjx-<Task>', got {env_id!r}")
+    return env_id[len(ENV_ID_PREFIX) :]
+
+
+class SafePlaygroundVecEnv(VecEnv):
+    """Batched safe MuJoCo Playground task with auto-reset, stepping on the GPU."""
+
+    supports_random_episode_start = True
+
+    def __init__(
+        self,
+        env_id: str,
+        num_envs: int,
+        device: str = "cuda:0",
+        seed: int | None = 0,
+        episode_length: int | None = None,
+        action_repeat: int = 1,
+        cost_limits: list[float] | None = None,
+        env_config: dict[str, Any] | None = None,
+        cost_rescale_to: float | None = None,
+        **kwargs: Any,
+    ) -> None:
+        unsupported = {k: v for k, v in kwargs.items() if k in _SG_FEATURE_SWITCHES and v not in (None, False, 0)}
+        if unsupported:
+            raise ValueError(f"SafePlaygroundVecEnv does not support: {sorted(unsupported)}")
+        unknown = sorted(set(kwargs) - _SG_FEATURE_SWITCHES - _SG_FEATURE_PARAMS)
+        if unknown:
+            raise TypeError(f"SafePlaygroundVecEnv got unexpected keyword arguments: {unknown}")
+        if int(action_repeat or 1) != 1:
+            # Brax's EpisodeWrapper sums rewards over repeats but would keep only the last cost.
+            raise ValueError("SafePlaygroundVecEnv supports action_repeat=1 only")
+
+        os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+        import jax
+        import jax.numpy as jnp
+        from brax.envs.wrappers import training as brax_training
+
+        from .safe_playground_tasks import TASKS, make_safe_task
+
+        self._jax = jax
+        self._jnp = jnp
+
+        task = parse_safe_playground_env_id(env_id)
+        base, config = make_safe_task(task, env_config)
+        self.env_id = env_id
+        self.task = task
+        self.num_envs = int(num_envs)
+        self.device = torch.device(device)
+        self.cost_limits = list(cost_limits) if cost_limits is not None else None
+        self.default_cost_limit = TASKS[task].cost_limit
+        self.cost_scale = 1.0 if cost_rescale_to is None else float(cost_rescale_to) / self.default_cost_limit
+        self.max_episode_length = int(episode_length or config.episode_length)
+
+        self._inner_env = brax_training.EpisodeWrapper(
+            brax_training.VmapWrapper(base), self.max_episode_length, action_repeat=1
+        )
+        self.num_actions = int(base.action_size)
+        obs_size = base.observation_size
+        if isinstance(obs_size, dict):
+            self._obs_key, self._critic_key = "state", "privileged_state"
+            self.num_obs = int(obs_size[self._obs_key][0])
+            self.num_privileged_obs = int(obs_size[self._critic_key][0]) if self._critic_key in obs_size else 0
+            if not self.num_privileged_obs:
+                self._critic_key = None
+        else:
+            self._obs_key = self._critic_key = None
+            self.num_obs = int(obs_size)
+            self.num_privileged_obs = 0
+        self.cfg = {
+            "env_id": env_id,
+            "task": task,
+            "episode_length": self.max_episode_length,
+            "cost_scale": self.cost_scale,
+        }
+
+        self._reset_fn = jax.jit(self._reset_batch)
+        self._step_fn = jax.jit(self._auto_reset_step)
+        self._key = jax.random.PRNGKey(0 if seed is None else int(seed))
+        self._state = None
+        self._last_obs: torch.Tensor | None = None
+        self._last_observations: dict = {}
+
+        self._episode_length_buf = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self._episode_reward = torch.zeros(self.num_envs, device=self.device)
+        self._episode_cost = torch.zeros(self.num_envs, device=self.device)
+
+    @property
+    def episode_length_buf(self) -> torch.Tensor:
+        return self._episode_length_buf
+
+    @episode_length_buf.setter
+    def episode_length_buf(self, value: torch.Tensor) -> None:
+        self._episode_length_buf = value.to(device=self.device, dtype=torch.long).clone()
+        if self._state is not None:
+            self._write_step_counters()
+
+    def _write_step_counters(self) -> None:
+        """Copy ``episode_length_buf`` into the EpisodeWrapper step counters (the truncation clock)."""
+        steps = self._state.info["steps"]
+        raw = self._episode_length_buf.to(torch.float32).contiguous()
+        if self.device.type == "cuda":
+            torch.cuda.current_stream(self.device).synchronize()
+        new = self._jnp.array(self._jnp.from_dlpack(raw), copy=True)
+        # Clear ``done`` too: envs that just finished are already back at their first state, and a
+        # stale ``done`` would make the next auto-reset step zero the counters written here.
+        self._state = self._state.replace(
+            done=self._jnp.zeros_like(self._state.done),
+            info={**self._state.info, "steps": new.astype(steps.dtype).reshape(steps.shape)},
+        )
+
+    # ------------------------------------------------------------------ jitted pieces
+
+    def _reset_batch(self, key):
+        keys = self._jax.random.split(key, self.num_envs)
+        state = self._inner_env.reset(keys)
+        return state.replace(info={**state.info, "first_state": state.data, "first_obs": state.obs})
+
+    def _auto_reset_step(self, state, action):
+        """Playground's ``BraxAutoResetWrapper.step``, also returning the pre-reset observation."""
+        jnp = self._jnp
+        info = dict(state.info)
+        info["steps"] = jnp.where(state.done, jnp.zeros_like(info["steps"]), info["steps"])
+        state = state.replace(info=info, done=jnp.zeros_like(state.done))
+        state = self._inner_env.step(state, action)
+        final_obs = state.obs
+
+        def where_done(x, y):
+            done = state.done
+            if done.shape:
+                done = jnp.reshape(done, [x.shape[0]] + [1] * (len(x.shape) - 1))
+            return jnp.where(done, x, y)
+
+        data = self._jax.tree.map(where_done, state.info["first_state"], state.data)
+        obs = self._jax.tree.map(where_done, state.info["first_obs"], state.obs)
+        return state.replace(data=data, obs=obs), final_obs
+
+    # ------------------------------------------------------------------ helpers
+
+    def _actions_to_jax(self, actions: torch.Tensor):
+        actions = actions.detach().to(self.device, torch.float32).clamp(-1.0, 1.0).contiguous()
+        if self.device.type == "cuda":
+            torch.cuda.current_stream(self.device).synchronize()
+        # A copy, not the dlpack view: the jitted step runs ~100x slower on the zero-copy view (CRAX).
+        return self._jnp.array(self._jnp.from_dlpack(actions), copy=True)
+
+    def _to_torch(self, x) -> torch.Tensor:
+        t = torch.from_dlpack(x)
+        if t.device != self.device:
+            t = t.to(self.device)
+        return t.float()
+
+    def _split_obs(self, obs) -> tuple[torch.Tensor, dict]:
+        """Actor observation plus the ``observations`` extras; clones out of JAX-owned memory."""
+        if self._obs_key is None:
+            return self._to_torch(obs).clone(), {}
+        actor = self._to_torch(obs[self._obs_key]).clone()
+        extras = {}
+        if self._critic_key is not None:
+            extras["critic"] = self._to_torch(obs[self._critic_key]).clone()
+        return actor, extras
+
+    # ------------------------------------------------------------------ VecEnv API
+
+    def reset(self) -> tuple[torch.Tensor, dict]:
+        self._key, sub = self._jax.random.split(self._key)
+        state = self._reset_fn(sub)
+        # reset() returns some weakly-typed leaves that step() returns strongly typed; without this
+        # the second step() call retraces and recompiles the physics step.
+        jnp = self._jnp
+        self._state = self._jax.tree_util.tree_map(
+            lambda x: jnp.asarray(x, dtype=x.dtype) if isinstance(x, self._jax.Array) else x, state
+        )
+        self._jax.block_until_ready(self._state.obs)
+        self._episode_length_buf.zero_()
+        self._episode_reward.zero_()
+        self._episode_cost.zero_()
+        self._last_obs, self._last_observations = self._split_obs(self._state.obs)
+        return self._last_obs, {"observations": dict(self._last_observations)}
+
+    def get_observations(self) -> tuple[torch.Tensor, dict]:
+        if self._last_obs is None:
+            return self.reset()
+        return self._last_obs, {"observations": dict(self._last_observations)}
+
+    def step(self, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict]:
+        if self._state is None:
+            self.reset()
+        state, final_obs = self._step_fn(self._state, self._actions_to_jax(actions))
+        self._jax.block_until_ready((state.obs, final_obs, state.reward, state.done, state.info["cost"]))
+        self._state = state
+
+        obs, observations = self._split_obs(state.obs)
+        final_actor, final_observations = self._split_obs(final_obs)
+        rewards = self._to_torch(state.reward).view(-1).clone()
+        costs = self._to_torch(state.info["cost"]).view(-1) * self.cost_scale
+        dones = self._to_torch(state.done).view(-1) > 0.5
+        time_outs = self._to_torch(state.info["truncation"]).view(-1) > 0.5
+
+        self._episode_length_buf += 1
+        self._episode_reward += rewards
+        self._episode_cost += costs
+        extras: dict = {
+            "observations": observations,
+            "time_outs": time_outs,
+            "costs": costs,
+            "final_observation": final_actor,
+        }
+        if "critic" in final_observations:
+            extras["final_critic_observation"] = final_observations["critic"]
+        done_ids = dones.nonzero(as_tuple=False).flatten()
+        if done_ids.numel() > 0:
+            extras["log"] = {
+                "reward": self._episode_reward[done_ids].clone(),
+                "cost": self._episode_cost[done_ids].clone(),
+                "length": self._episode_length_buf[done_ids].float(),
+            }
+            if self.cost_scale != 1.0:
+                extras["log"]["cost_native"] = extras["log"]["cost"] / self.cost_scale
+            self._episode_length_buf[done_ids] = 0
+            self._episode_reward[done_ids] = 0.0
+            self._episode_cost[done_ids] = 0.0
+
+        self._last_obs, self._last_observations = obs, observations
+        return obs, rewards, dones, extras
+
+    def close(self) -> None:
+        self._state = None
