@@ -13,7 +13,7 @@ Requires Python 3.10 or newer and PyTorch 2.0 or newer. Install PyTorch for your
 From GitHub, at a release tag:
 
 ```bash
-pip install "safe-rl-lib @ git+https://github.com/karamdaaboul/safe_rl.git@v2.0.0"
+pip install "safe-rl-lib @ git+https://github.com/karamdaaboul/safe_rl.git@v2.0.1"
 ```
 
 From source, to use the training scripts and configs:
@@ -119,11 +119,10 @@ training, 2 seeds; on-policy methods 4096 envs × 32 steps × 800 iterations, Sa
 | CPO | 33.9 / 24.5 | 130.0 / 25.1 | 118.8 / 24.8 |
 | PCRPO | 34.8 / 24.4 | 134.1 / 25.1 | 120.4 / 24.8 |
 | SafeSAC | 34.0 / 23.8 | 147.5 / 25.4 | 116.6 / 22.5 |
-| FPPO | 6.1 / 27.4 | 143.7 / 29.1 | 100.4 / 25.3 |
+| FPPO | 31.4 / 25.1 | 172.1 / 25.2 | 108.4 / 25.2 |
 
-FPPO does not yet meet the budget on Goal and Reacher. With a deterministic (mean-action) policy,
-some methods go over the budget on one task (PPOL_PID, FOCOPS and SafeSAC on Reacher; CUP and PCRPO
-on Circle).
+With a deterministic (mean-action) policy, some methods go over the budget on one task (PPOL_PID,
+FOCOPS and SafeSAC on Reacher; CUP and PCRPO on Circle).
 
 ## Package layout
 

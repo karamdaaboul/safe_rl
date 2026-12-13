@@ -32,6 +32,18 @@ algorithm:
   # corrector_budget_horizon puts the slack in per-step units (resolved from the env by the train script).
   corrector_budget_horizon: episode_length
   corrector_kl_limit: 0.02
+  # Fisher-metric correction: the minimal-KL step F^-1 a instead of a. The Euclidean step removed
+  # 37-98% of the predictor's reward gain on Goal and needed 4-12x the KL limit on Reacher.
+  corrector_metric: fisher
+  # Correct the action mean only; the noise std moves with the predictor. Otherwise the correction
+  # inflates the noise on Circle (more noise = fewer boundary exits) until the cost gradient is noise.
+  corrector_moves_std: false
+  # Shrink the reward step before the correction, so the predictor cannot outrun a KL-limited correction.
+  corrector_line_search: feasibility_first
+  # Integral action on the target (removes the steady over-shoot of the linear model), with anti-windup.
+  corrector_integral_gain: 0.1
+  corrector_integral_error_clip: 5.0
+  corrector_integral_max: 12.5
   adaptive_constraint_curriculum: false
   rnd_cfg: null
   symmetry_cfg: null

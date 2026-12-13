@@ -5,11 +5,12 @@ import math
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from torch.distributions import Normal, kl_divergence
 from typing import List, Optional
 
 from safe_rl.models import ActorCriticCost
 from safe_rl.storage import RolloutStorageCMDP
-from safe_rl.utils.torch_utils import get_flat_params_from, set_param_values_to_parameters
+from safe_rl.utils.torch_utils import conjugate_gradients, get_flat_params_from, set_param_values_to_parameters
 
 
 class FPPO:
@@ -51,6 +52,15 @@ class FPPO:
         predictor_kl_hard_limit=0.05,
         corrector_kl_limit=None,
         corrector_budget_horizon=None,
+        corrector_metric="euclidean",
+        corrector_line_search="joint",
+        corrector_cg_iters=10,
+        corrector_cg_damping=0.1,
+        corrector_fvp_subsample=8,
+        corrector_moves_std=True,
+        corrector_integral_gain=0.0,
+        corrector_integral_max=None,
+        corrector_integral_error_clip=None,
         # Corrector phase
         step_size=1.0,
         backtrack_coeff=0.5,
@@ -128,6 +138,59 @@ class FPPO:
         # divided by T. None keeps the raw slack, ~T times too large: the corrector then either stays
         # idle or runs to its KL limit along the pure cost gradient.
         self.corrector_budget_horizon = corrector_budget_horizon
+        # Metric of the feasibility projection. "euclidean" moves the parameters along the cost gradient
+        # a (the minimum-norm correction in parameter space). "fisher" moves along F^-1 a, F the Fisher
+        # matrix of the policy (conjugate gradients on KL Hessian-vector products, as in CPO): the
+        # correction with the smallest KL for the same predicted cost change. On CRAX the Euclidean
+        # correction removed 40-100% of the predictor's reward gain on Point Goal, where reward and
+        # cost gradients align (cos 0.5-0.9), and on Reacher needed 0.08-0.25 KL, so the KL line
+        # search shrank it 4-16x and the cost settled above the limit; the Fisher correction removed
+        # 2-18% and needed ~0.01-0.02 KL for the same cost change.
+        if corrector_metric not in ("euclidean", "fisher"):
+            raise ValueError(f"corrector_metric must be 'euclidean' or 'fisher', got {corrector_metric!r}")
+        self.corrector_metric = corrector_metric
+        # How the KL line search shrinks an over-long step. "joint" scales predictor step and correction
+        # together toward the anchor. "feasibility_first" keeps the correction that meets the linearised
+        # constraint and shrinks only the predictor (reward) step, down to a pure recovery step that is
+        # itself scaled to the KL limit only if needed (CPO's priorities). Under "joint" the predictor's
+        # cost increase can outrun the KL-limited correction: on CRAX Point Circle with policy std ~2 one
+        # predictor step raised the predicted episodic cost by 12-79 while a 0.02-KL correction could
+        # remove 4-32, and the cost settled far above the limit.
+        if corrector_line_search not in ("joint", "feasibility_first"):
+            raise ValueError(
+                f"corrector_line_search must be 'joint' or 'feasibility_first', got {corrector_line_search!r}"
+            )
+        self.corrector_line_search = corrector_line_search
+        self.corrector_cg_iters = max(int(corrector_cg_iters), 1)
+        self.corrector_cg_damping = float(corrector_cg_damping)
+        self.corrector_fvp_subsample = max(int(corrector_fvp_subsample), 1)
+        # False restricts the correction to the action-mean parameters; the noise std then moves only
+        # with the predictor. The linearised cost often rewards more noise (on Point Circle, more thrust
+        # noise means less net motion, so fewer boundary exits): when active, a Fisher correction raised
+        # the thrust std by ~0.008 per update while the reward step lowered it by ~0.003, the std ran to
+        # 2.8 with 76% of actions clipped, and the cost gradient turned to noise (split-half cosine
+        # -0.9..0.4, against 0.8..1.0 at std 0.8). A mean-only correction had the same KL and reward cost.
+        self.corrector_moves_std = bool(corrector_moves_std)
+        self._corrector_mask = None
+        # Integral action on the corrector's target. A correction realises less cost reduction than the
+        # linear model predicts (the cost-surrogate gradient is noisy where cost events are rare), and
+        # the next predictor step adds cost back, so the cost settles a steady amount above the limit.
+        # The integral I += gain * (J_c - d), clipped to [0, max] (default max: the limit), lowers the
+        # target to d - I until the measured cost sits at d, as the I term of a PID Lagrangian does.
+        # Anti-windup: it integrates only after a full step that met its linearised target, holds when
+        # the target was met only by shrinking the reward step, and unwinds (by gain * clip per update)
+        # when even the correction could not reach the target within the KL limit, so it settles at the
+        # lowest target the corrector can still reach. On Point Circle (policy std ~2.5, noisy cost
+        # gradient) a lowered target was unreachable and plain integration left the corrector in
+        # recovery for 600 updates at cost ~28; without the integral the same run held 24.6.
+        # 0 disables it.
+        self.corrector_integral_gain = float(corrector_integral_gain)
+        self.corrector_integral_max = None if corrector_integral_max is None else float(corrector_integral_max)
+        # Bounds |J_c - d| per update before it is integrated, so a transient spike (Point Circle swung
+        # 22 -> 56 -> 1 -> 78) moves the target by at most gain * clip instead of winding it down at once.
+        self.corrector_integral_error_clip = (
+            None if corrector_integral_error_clip is None else float(corrector_integral_error_clip)
+        )
 
         # Corrector hyperparameters
         self.step_size = step_size
@@ -151,6 +214,8 @@ class FPPO:
         else:
             self._effective_limits = [2.0 * l if l > 0.0 else 1.0 for l in self.cost_limits]
         self._cost_ema = [0.0] * self.num_costs
+        self._corrector_integral = [0.0] * self.num_costs
+        self._corrector_state = "free"  # last correction: free | partial (reward step shrunk) | saturated
         self._iteration_counter = 0
 
         # Corrector state
@@ -255,6 +320,7 @@ class FPPO:
 
         # Update cost EMA for curriculum decisions
         self._update_cost_ema(current_costs)
+        self._update_corrector_integral(current_costs)
 
         # Tighten curriculum limits when constraints are consistently satisfied
         if (
@@ -271,6 +337,8 @@ class FPPO:
         loss_dict = {**predictor_dict, **corrector_dict}
         for i, lim in enumerate(self._effective_limits):
             loss_dict[f"curriculum_limit_{i}"] = lim
+            if self.corrector_integral_gain > 0.0:
+                loss_dict[f"corrector_integral_{i}"] = self._corrector_integral[i]
 
         return loss_dict
 
@@ -473,6 +541,7 @@ class FPPO:
         # Per-constraint cost-surrogate gradients at θ_predictor, stacked as columns.
         a_mat, any_nonzero = self._compute_constraint_gradients(actor_params, obs_b, actions_b, old_logp_b, cost_adv_b)
         if not any_nonzero:
+            self._corrector_state = "free"
             return self._corrector_skip_dict(active_count=0)
 
         # Active-set soft projection: identify which constraints the predictor step violates.
@@ -482,13 +551,15 @@ class FPPO:
         active = violation > 0.0
 
         if not bool(active.any()):
+            self._corrector_state = "free"
             return self._corrector_skip_dict(active_count=0)
+
+        if self.corrector_line_search == "feasibility_first":
+            return self._feasibility_first_step(actor_params, obs_b, old_mu_b, old_sigma_b, a_mat, delta, b_budget)
 
         a_active = a_mat[:, active]
         v_active = violation[active]
-        q_mat = a_active.t() @ a_active
-        lamb = self._solve_nonnegative_qp(q_mat, v_active)
-        theta_projected = self._theta_predictor - a_active @ lamb
+        theta_projected = self._theta_predictor - self._projection_step(actor_params, obs_b, a_active, v_active)
 
         # Per-coordinate RMS cap: ‖limited_delta‖ ≤ corrector_step_size · √|θ|.
         # Matches the reference's `step_budget` guard against small-‖A‖ blowup.
@@ -511,6 +582,7 @@ class FPPO:
             old_sigma_b,
         )
         self._recent_acceptances.append(float(accepted))
+        self._corrector_state = "free" if bool(accepted) and n_back == 0 and step_ratio >= 1.0 else "saturated"
 
         # Adapt base step size from rolling acceptance rate (target ~70%).
         if len(self._recent_acceptances) >= 5:
@@ -530,6 +602,74 @@ class FPPO:
             "corrector_step_ratio": float(step_ratio),
         }
 
+    def _feasibility_first_step(self, actor_params, obs, old_mu, old_sigma, a_mat, delta, b_budget):
+        """KL line search over the predictor fraction eta, with the correction recomputed for each eta.
+
+        Candidate: anchor + eta * delta - c(eta), c(eta) the minimal correction (corrector metric) with
+        a_i^T (eta * delta - c) <= b_i. eta runs 1, backtrack_coeff, ..., 0; the first candidate within
+        the KL limit is taken. If even the pure recovery step (eta = 0) exceeds the limit, it is scaled
+        down until it fits, and the target counts as not met.
+        """
+        directions = self._correction_directions(actor_params, obs, a_mat)
+        pred_increase = a_mat.t() @ delta
+
+        def correction(eta):
+            viol = eta * pred_increase - b_budget
+            act = viol > 0.0
+            if not bool(act.any()):
+                return torch.zeros_like(delta)
+            d_act, a_act = directions[:, act], a_mat[:, act]
+            q_mat = a_act.t() @ d_act
+            lamb = self._solve_nonnegative_qp(0.5 * (q_mat + q_mat.t()), viol[act])
+            return d_act @ lamb
+
+        etas = [self.backtrack_coeff**k for k in range(self.max_backtracks)] + [0.0]
+        accepted, target_met, eta_taken, final_kl, n_back = False, False, 0.0, float("inf"), 0
+        for k, eta in enumerate(etas):
+            final_kl = self._kl_at(
+                actor_params, self._theta_anchor + eta * delta - correction(eta), obs, old_mu, old_sigma
+            )
+            if final_kl <= self.corrector_kl_limit:
+                accepted, target_met, eta_taken, n_back = True, True, eta, k
+                break
+        if not accepted:
+            recovery = -correction(0.0)
+            scale = 1.0
+            for k in range(self.max_backtracks):
+                scale *= self.backtrack_coeff
+                final_kl = self._kl_at(actor_params, self._theta_anchor + scale * recovery, obs, old_mu, old_sigma)
+                if final_kl <= self.corrector_kl_limit:
+                    accepted, n_back = True, len(etas) + k
+                    break
+        if not accepted:
+            set_param_values_to_parameters(actor_params, self._theta_anchor)
+        self._corrector_state = ("free" if eta_taken >= 1.0 else "partial") if target_met else "saturated"
+        self._recent_acceptances.append(float(accepted))
+        return {
+            "corrector_step_size": self._corrector_step_size,
+            "corrector_accepted": float(accepted),
+            "corrector_backtracks": float(n_back),
+            "corrector_active_constraints": float(int((pred_increase - b_budget > 0).sum().item())),
+            "corrector_eta": float(eta_taken),
+            "corrector_kl": float(final_kl),
+            "corrector_step_ratio": 1.0,
+            "corrector_target_met": float(target_met),
+        }
+
+    def _kl_at(self, actor_params, theta, obs, old_mu, old_sigma):
+        """Set the actor to theta and return KL(old || new) on obs (inf if not finite)."""
+        set_param_values_to_parameters(actor_params, theta)
+        with torch.no_grad():
+            self.policy.update_distribution(obs)
+            new_mu, new_sigma = self.policy.action_mean, self.policy.action_std
+            kl = torch.sum(
+                torch.log(new_sigma / (old_sigma + 1e-5) + 1e-5)
+                + (old_sigma.pow(2) + (old_mu - new_mu).pow(2)) / (2.0 * new_sigma.pow(2))
+                - 0.5,
+                dim=-1,
+            ).mean()
+        return kl.item() if torch.isfinite(kl) else float("inf")
+
     def _corrector_skip_dict(self, active_count=0):
         return {
             "corrector_step_size": self._corrector_step_size,
@@ -539,6 +679,7 @@ class FPPO:
             "corrector_eta": 1.0,
             "corrector_kl": 0.0,
             "corrector_step_ratio": 1.0,
+            "corrector_target_met": 1.0,
         }
 
     def _corrector_slack(self, current_costs):
@@ -558,7 +699,7 @@ class FPPO:
                 j_cost = float(ci) if hasattr(ci, "__float__") else ci.item()
             else:
                 j_cost = self._cost_ema[i]
-            budget[i] = d_tight - j_cost
+            budget[i] = d_tight - j_cost - self._corrector_integral[i]
         return budget
 
     def _compute_constraint_gradients(self, actor_params, obs, actions, old_log_prob, cost_adv):
@@ -590,6 +731,75 @@ class FPPO:
             cols.append(flat)
 
         return torch.stack(cols, dim=1), any_nonzero
+
+    def _projection_step(self, actor_params, obs, a_active, v_active):
+        """Correction c with a_i^T c >= v_i for the active constraints, minimal in the corrector metric.
+
+        Euclidean: c = A lambda. Fisher: c = F^-1 A lambda. lambda >= 0 solves the dual QP
+        min 1/2 lambda^T Q lambda - v^T lambda with Q = A^T A, or A^T F^-1 A.
+        """
+        direction = self._correction_directions(actor_params, obs, a_active)
+        q_mat = a_active.t() @ direction
+        q_mat = 0.5 * (q_mat + q_mat.t())
+        lamb = self._solve_nonnegative_qp(q_mat, v_active)
+        return direction @ lamb
+
+    def _correction_directions(self, actor_params, obs, a_mat):
+        """Columns M a_i (Euclidean) or (M F M)^-1 M a_i (Fisher), M the corrector's parameter mask."""
+        mask = self._correction_mask(actor_params)
+        a_masked = a_mat if mask is None else a_mat * mask.unsqueeze(1)
+        if self.corrector_metric == "fisher":
+            return self._fisher_solve(actor_params, obs, a_masked, mask)
+        return a_masked
+
+    def _correction_mask(self, actor_params):
+        """Flat 0/1 mask over the actor parameters, 0 on the noise-std parameters (None: all move)."""
+        if self.corrector_moves_std:
+            return None
+        if self._corrector_mask is None:
+            named = dict(self.policy.actor.named_parameters())
+            std_ids = {id(p) for n, p in named.items() if n.split(".")[-1] in ("std", "log_std")}
+            self._corrector_mask = torch.cat(
+                [torch.full((p.numel(),), 0.0 if id(p) in std_ids else 1.0, device=p.device) for p in actor_params]
+            )
+        return self._corrector_mask
+
+    def _fisher_solve(self, actor_params, obs, a_mat, mask=None):
+        """Columns F^-1 a_i by conjugate gradients; a column falls back to a_i if CG gives a^T x <= 0.
+
+        With a mask the solve is restricted to the masked subspace: (M F M) x = a_i, a_i already masked.
+        """
+        sub_obs = obs[:: self.corrector_fvp_subsample]
+
+        def fvp(v):
+            if mask is None:
+                return self._fisher_vector_product(actor_params, sub_obs, v)
+            return mask * self._fisher_vector_product(actor_params, sub_obs, mask * v)
+
+        cols = []
+        for i in range(a_mat.shape[1]):
+            a_i = a_mat[:, i]
+            x_i = conjugate_gradients(fvp, a_i, num_steps=self.corrector_cg_iters)
+            if not bool(torch.isfinite(x_i).all()) or float(a_i @ x_i) <= 0.0:
+                x_i = a_i
+            cols.append(x_i)
+        return torch.stack(cols, dim=1)
+
+    def _fisher_vector_product(self, actor_params, obs, vector):
+        """(F + damping I) v, F the Hessian of KL(pi_fixed || pi_theta) at the current parameters."""
+        with torch.enable_grad():
+            self.policy.update_distribution(obs)
+            mean, std = self.policy.action_mean, self.policy.action_std
+            kl = kl_divergence(Normal(mean.detach(), std.detach()), Normal(mean, std)).sum(dim=-1).mean()
+            grads = torch.autograd.grad(kl, actor_params, create_graph=True, allow_unused=True)
+            flat = torch.cat(
+                [(g if g is not None else torch.zeros_like(p)).reshape(-1) for g, p in zip(grads, actor_params)]
+            )
+            hvp = torch.autograd.grad(flat @ vector, actor_params, allow_unused=True)
+            flat_hvp = torch.cat(
+                [(h if h is not None else torch.zeros_like(p)).reshape(-1) for h, p in zip(hvp, actor_params)]
+            )
+        return flat_hvp.detach() + self.corrector_cg_damping * vector
 
     def _solve_nonnegative_qp(self, q_mat, v_vec, max_iters=50, tol=1e-6):
         """Proximal-gradient solver for min_{λ ≥ 0} ½ λᵀ Q λ − vᵀ λ (first-order, on-device)."""
@@ -652,6 +862,23 @@ class FPPO:
                 self.constraint_curriculum_ema_decay * self._cost_ema[i]
                 + (1.0 - self.constraint_curriculum_ema_decay) * val
             )
+
+    def _update_corrector_integral(self, current_costs):
+        if self.corrector_integral_gain <= 0.0 or current_costs is None or self._corrector_state == "partial":
+            return
+        for i in range(self.num_costs):
+            ci = current_costs[i]
+            j_cost = float(ci) if hasattr(ci, "__float__") else ci.item()
+            limit = self._effective_limits[i]
+            cap = limit if self.corrector_integral_max is None else self.corrector_integral_max
+            error = j_cost - limit
+            if self.corrector_integral_error_clip is not None:
+                error = min(max(error, -self.corrector_integral_error_clip), self.corrector_integral_error_clip)
+            if self._corrector_state == "saturated":
+                unwind = self.corrector_integral_error_clip if self.corrector_integral_error_clip else abs(error)
+                error = -unwind
+            value = self._corrector_integral[i] + self.corrector_integral_gain * error
+            self._corrector_integral[i] = min(max(value, 0.0), cap)
 
     def _maybe_update_curriculum(self):
         for i in range(self.num_costs):
