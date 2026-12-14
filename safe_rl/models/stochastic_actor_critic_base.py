@@ -120,7 +120,6 @@ class StochasticActorCriticBase(nn.Module):
         )
 
         self._distribution: Normal | None = None
-        self._last_action: torch.Tensor | None = None
 
     # ------------------------------------------------------------------
     # Runner compatibility
@@ -245,7 +244,6 @@ class StochasticActorCriticBase(nn.Module):
         action = dist.mean if deterministic else dist.sample()
         if self.squash == "tanh":
             action = self.squash_unit_action(action)
-        self._last_action = action
         return action
 
     def act_inference(self, obs: torch.Tensor) -> torch.Tensor:

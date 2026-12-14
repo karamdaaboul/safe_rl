@@ -59,9 +59,6 @@ class ActorCritic(nn.Module):
         # ==================== Actor ====================
         if actor_type == "deterministic":
             self.is_deterministic_actor = True
-            # Extract noise parameters for deterministic actor
-            self.std_max = actor_kwargs.pop("std_max", 1.0)
-            self.std_min = actor_kwargs.pop("std_min", 0.1)
             init_noise_std = actor_kwargs.pop("init_noise_std", 1.0)
 
             self.actor = DeterministicActor(
@@ -151,13 +148,6 @@ class ActorCritic(nn.Module):
             raise RuntimeError("logits only available for distributional critic")
         return self._logits
 
-    @property
-    def value_dist(self) -> torch.Tensor:
-        """Return cached value distribution from last evaluate call (distributional critic only)."""
-        if not self.is_distributional_critic:
-            raise RuntimeError("value_dist only available for distributional critic")
-        return self._value_dist
-
     def update_distribution(self, observations: torch.Tensor) -> None:
         """Update the action distribution (for Gaussian actor only)."""
         if self.is_deterministic_actor:
@@ -207,8 +197,7 @@ class ActorCritic(nn.Module):
             dummy_actions = torch.zeros(critic_observations.shape[0], 0, device=critic_observations.device)
             out = torch.stack([critic(critic_observations, dummy_actions) for critic in self.critics], dim=1)
             self._logits = out
-            self._value_dist = self.critics[0].get_dist(self._logits[:, 0])
-            value = self.critics[0].get_value(self._value_dist)
+            value = self.critics[0].get_value(self.critics[0].get_dist(self._logits[:, 0]))
         else:
             if self.num_critics == 1:
                 value = self.critics[0](critic_observations)

@@ -190,8 +190,6 @@ class SafeSAC(SAC):
 
         self.cost_limits = cost_limits
         self.num_costs = len(cost_limits)
-        # Hazard-stratified replay diagnostics, refreshed each cost-critic update.
-        self._last_replay_info: dict[str, float] = {}
         # Cost-critic representation diagnostics (mean Q_c, zero-mass fraction, q90-q10
         # spread), refreshed each cost-critic update. Empty for a scalar cost critic, which
         # has no distribution to describe.
@@ -498,10 +496,6 @@ class SafeSAC(SAC):
                 obs, critic_obs, next_obs, next_critic_obs, obs_normalizer, critic_obs_normalizer
             )
             cost_is_weights = cost_batch["cost_is_weights"]
-            # Exact stratum composition from the sampler itself. Recomputing it from the
-            # sampled costs would be wrong under n_step > 1, where a safe-stratum start
-            # can still carry a positive aggregated cost from later in its window.
-            self._last_replay_info = dict(self.storage.last_stratified_info)
         else:
             costs = batch.get("costs")
 

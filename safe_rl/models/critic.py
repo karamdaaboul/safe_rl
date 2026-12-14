@@ -435,7 +435,6 @@ class DistributionalCritic(nn.Module):
         self.v_max = v_max
         # Register as buffer so it moves with the model to GPU/CPU
         self.register_buffer("q_support", torch.linspace(v_min, v_max, num_atoms))
-        self._device = device
 
         self._zero_init_prior = zero_init_prior
         self._fallback_prior_scale = prior_scale
@@ -543,12 +542,6 @@ class DistributionalCritic(nn.Module):
     def get_cdf(self, dist: torch.Tensor) -> torch.Tensor:
         """Cumulative distribution over the atom support. Shape [..., num_atoms]."""
         return torch.cumsum(dist, dim=-1).clamp(max=1.0)
-
-    def get_var(self, dist: torch.Tensor) -> torch.Tensor:
-        """Variance of the return distribution (second moment minus squared mean)."""
-        mean = self.get_value(dist)
-        second = torch.sum(dist * self.q_support.pow(2), dim=-1)
-        return (second - mean.pow(2)).clamp_min(0.0)
 
     def get_quantile(self, dist: torch.Tensor, alpha: float) -> torch.Tensor:
         """Value-at-Risk: the smallest atom whose CDF reaches ``alpha``. Shape [...]."""
@@ -743,7 +736,6 @@ class QuantileCritic(nn.Module):
         # config asking for `dueling: true` that silently built this class raises at startup.
         self.dueling = False
         self.tqc_drop = 0
-        self._device = device
 
         # Midpoint fractions (2i+1)/2N. Registered as a buffer so it follows the module to
         # the GPU and survives deepcopy into the target network, exactly like `q_support`.

@@ -13,7 +13,7 @@ Requires Python 3.10 or newer and PyTorch 2.0 or newer. Install PyTorch for your
 From GitHub, at a release tag:
 
 ```bash
-pip install "safe-rl-lib @ git+https://github.com/karamdaaboul/safe_rl.git@v2.0.1"
+pip install "safe-rl-lib @ git+https://github.com/karamdaaboul/safe_rl.git@v2.1.0"
 ```
 
 From source, to use the training scripts and configs:

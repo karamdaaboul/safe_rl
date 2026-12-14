@@ -147,12 +147,6 @@ class PCRPO:
             device=self.device,
         )
 
-    def test_mode(self) -> None:
-        self.policy.eval()
-
-    def train_mode(self) -> None:
-        self.policy.train()
-
     def act(self, obs: torch.Tensor, critic_obs: torch.Tensor) -> torch.Tensor:
         if self.policy.is_recurrent:
             self.transition.hidden_states = self.policy.get_hidden_states()

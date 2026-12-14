@@ -159,10 +159,6 @@ class OnPolicyRunner:
         for _m in self._eval_modes:
             if _m not in ("ode", "sde"):
                 raise ValueError(f"eval_modes entries must be 'ode' or 'sde'; got {_m!r}")
-        # Set when an eval pass raises, so a run with a broken eval is distinguishable
-        # from one that simply never evaluated (the blanket except below otherwise
-        # makes those two look identical to any downstream analysis).
-        self._eval_failed = False
         self._pseudo_terminal_warned = False
         self.empirical_normalization = self.cfg["empirical_normalization"]
         obs_clip = self.cfg.get("obs_normalization_clip", None)
@@ -412,7 +408,6 @@ class OnPolicyRunner:
                                     if cost_idx < cost_tensor.shape[1]:  # Ensure we don't exceed dimensions
                                         constraint_costs = cost_tensor[:, cost_idx]
                                         costbuffers[cost_idx].extend(constraint_costs.tolist())
-                                        # print(f"DEBUG: Constraint {cost_idx} episode costs: {constraint_costs.tolist()}")
                             cur_cost_sum[new_ids] = 0
                         # -- intrinsic and extrinsic rewards
                         if self.alg.rnd:
@@ -556,7 +551,6 @@ class OnPolicyRunner:
                     f"success={hits / eps:.4f} return={sum(rets) / len(rets):.3f}"
                 )
         except Exception as exc:  # noqa: BLE001 — eval must never kill a training run
-            self._eval_failed = True
             print(f"[eval][FAIL] skipped ({type(exc).__name__}: {exc})")
         finally:
             if was_training:

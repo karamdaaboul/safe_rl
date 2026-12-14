@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "safe-rl-lib"
-version = "2.0.1"
+version = "2.1.0"
 description = "Safe (constrained) reinforcement learning algorithms in PyTorch, structured after rsl_rl"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = { text = "BSD-3-Clause" }

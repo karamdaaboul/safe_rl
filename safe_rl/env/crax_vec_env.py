@@ -109,7 +109,6 @@ class CraxVecEnv(VecEnv):
             level = 1
 
         self.env_id = env_id
-        self.crax_name = name
         self.level = level
         self.num_envs = int(num_envs)
         self.device = torch.device(device)

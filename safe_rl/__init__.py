@@ -16,4 +16,4 @@ from safe_rl import _compat
 
 _compat.install()
 
-__version__ = "2.0.1"
+__version__ = "2.1.0"

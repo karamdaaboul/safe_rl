@@ -144,37 +144,3 @@ def string_to_callable(name: str) -> Callable:
             f" 'module:attribute_name'\nWhile processing input '{name}', received the error:\n {e}."
         )
         raise ValueError(msg)
-
-
-class TensorAverageMeterDict:
-    """Accumulates tensor metrics and computes running averages.
-
-    Similar to FastSAC implementation - accumulates metrics across multiple
-    update steps, then averages and clears at logging intervals.
-    """
-
-    def __init__(self):
-        self.metrics = {}
-        self.counts = {}
-
-    def add(self, new_metrics: dict):
-        """Add new metric values to the accumulator.
-
-        Args:
-            new_metrics: Dictionary of metric names to values (tensors or scalars)
-        """
-        for key, value in new_metrics.items():
-            if isinstance(value, torch.Tensor):
-                value = value.detach()
-
-            if key not in self.metrics:
-                self.metrics[key] = value
-                self.counts[key] = 1
-            else:
-                self.metrics[key] = self.metrics[key] + value
-                self.counts[key] += 1
-
-    def clear(self):
-        """Clear all accumulated metrics."""
-        self.metrics.clear()
-        self.counts.clear()

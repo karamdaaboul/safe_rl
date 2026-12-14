@@ -183,13 +183,6 @@ class SACActorCritic(nn.Module):
             raise RuntimeError("logits only available for distributional critic")
         return self._logits
 
-    @property
-    def value_dist(self) -> torch.Tensor:
-        """Return cached value distribution from last evaluate call (distributional critic only)."""
-        if not self.is_distributional_critic:
-            raise RuntimeError("value_dist only available for distributional critic")
-        return self._value_dist
-
     def act(self, obs: torch.Tensor, deterministic: bool = False) -> torch.Tensor:
         """Sample actions from the policy.
 
@@ -256,7 +249,6 @@ class SACActorCritic(nn.Module):
 
             # Cache for properties
             self._logits = torch.stack([logits_1, logits_2], dim=1)
-            self._value_dist = dist_1
         else:
             q1 = self.critic_1(obs, actions)
             q2 = self.critic_2(obs, actions)
@@ -301,19 +293,6 @@ class SACActorCritic(nn.Module):
             q2_target = self.critic_2_target(obs, actions)
 
         return q1_target, q2_target
-
-    def evaluate_q_target_dist(self, obs: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Evaluate distributional Q-values from target networks.
-
-        Only available when critic_type='distributional'.
-        """
-        if not self.is_distributional_critic:
-            raise RuntimeError("evaluate_q_target_dist only available for distributional critics")
-
-        obs = self.critic_obs_normalizer(obs)
-        logits_1 = self.critic_1_target(obs, actions)
-        logits_2 = self.critic_2_target(obs, actions)
-        return logits_1, logits_2
 
     def soft_update_targets(self, tau: float) -> None:
         """Polyak averaging update for target networks.

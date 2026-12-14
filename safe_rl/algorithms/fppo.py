@@ -212,7 +212,7 @@ class FPPO:
             # Without the curriculum nothing ever tightens the relaxed start, so use the real budget.
             self._effective_limits = list(self.cost_limits)
         else:
-            self._effective_limits = [2.0 * l if l > 0.0 else 1.0 for l in self.cost_limits]
+            self._effective_limits = [2.0 * lim if lim > 0.0 else 1.0 for lim in self.cost_limits]
         self._cost_ema = [0.0] * self.num_costs
         self._corrector_integral = [0.0] * self.num_costs
         self._corrector_state = "free"  # last correction: free | partial (reward step shrunk) | saturated
@@ -255,12 +255,6 @@ class FPPO:
             cost_shape=cost_shape,
             device=self.device,
         )
-
-    def test_mode(self):
-        self.policy.eval()
-
-    def train_mode(self):
-        self.policy.train()
 
     def act(self, obs, critic_obs):
         if self.policy.is_recurrent:

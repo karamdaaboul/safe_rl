@@ -92,13 +92,6 @@ class ActorCriticCost(ActorCritic):
         cross-entropy. Callers use this to select the distributional loss/decoding path."""
         return self.cost_critic_loss_type in ("hlgauss", "categorical")
 
-    @property
-    def cost_logits(self) -> torch.Tensor:
-        """Return cached cost logits from last evaluate_cost call (HL-Gauss cost critic only)."""
-        if self.cost_critic_loss_type != "hlgauss":
-            raise RuntimeError("cost_logits only available when cost_critic loss_type is 'hlgauss'")
-        return self._cost_logits
-
     def evaluate_cost(self, critic_observations: torch.Tensor, **kwargs: dict[str, Any]) -> torch.Tensor:
         """Evaluate the cost-value function.
 
@@ -112,39 +105,7 @@ class ActorCriticCost(ActorCritic):
             # Always decode as the expected value here. GAE requires an unbiased
             # baseline, so the standard `evaluate_cost` path must not return CVaR
             # (which is the upper-tail expectation and biases A_C globally negative,
-            # closing the P3O ReLU gate). Risk-sensitive callers should call
-            # `evaluate_cost_cvar` explicitly.
+            # closing the P3O ReLU gate). Risk-sensitive callers decode the cached
+            # `_cost_logits` with `cost_critic.cvar_value`.
             return self.cost_critic.expected_value(logits)
         return self.cost_critic(critic_observations)
-
-    def evaluate_cost_cvar(
-        self,
-        critic_observations: torch.Tensor,
-        alpha: float | None = None,
-        **kwargs: dict[str, Any],
-    ) -> torch.Tensor:
-        """Risk-sensitive cost-value evaluation (HL-Gauss critic only).
-
-        Decodes the predicted cost-return distribution as CVaR over the worst
-        ``alpha`` tail. Used by safety-gate / κ-adaptation logic that wants to
-        react to predicted catastrophic outcomes; *not* used as the GAE baseline.
-
-        Args:
-            critic_observations: same shape contract as ``evaluate_cost``.
-            alpha: tail fraction in (0, 1]. Defaults to ``self.cost_critic.cvar_alpha``
-                if set on the critic; raises if neither is provided.
-        """
-        if self.cost_critic_loss_type != "hlgauss":
-            raise RuntimeError(
-                f"evaluate_cost_cvar requires the HL-Gauss cost critic; got loss_type={self.cost_critic_loss_type!r}"
-            )
-        if alpha is None:
-            alpha = getattr(self.cost_critic, "cvar_alpha", None)
-        if alpha is None:
-            raise ValueError(
-                "evaluate_cost_cvar called without an alpha; either pass alpha=... or set cost_critic.cvar_alpha"
-            )
-        critic_observations = self.critic_obs_normalizer(critic_observations)
-        logits = self.cost_critic(critic_observations)
-        self._cost_logits = logits
-        return self.cost_critic.cvar_value(logits, alpha)

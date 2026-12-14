@@ -128,12 +128,6 @@ class FOCOPS:
             device=self.device,
         )
 
-    def test_mode(self):
-        self.policy.eval()
-
-    def train_mode(self):
-        self.policy.train()
-
     def act(self, obs, critic_obs):
         if self.policy.is_recurrent:
             self.transition.hidden_states = self.policy.get_hidden_states()

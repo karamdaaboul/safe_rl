@@ -451,7 +451,7 @@ class RolloutStorageCMDP:
             padded_rnd_state_trajectories = None
 
         mini_batch_size = self.num_envs // num_mini_batches
-        for ep in range(num_epochs):
+        for _ in range(num_epochs):
             first_traj = 0
             for i in range(num_mini_batches):
                 start = i * mini_batch_size

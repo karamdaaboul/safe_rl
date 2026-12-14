@@ -229,7 +229,6 @@ class REPPO:
         # Both endpoints are PER ACTION DIMENSION, like `target_entropy`, and both
         # get the same action-scale shift so the schedule means the same thing at
         # any action range.
-        self._num_actions = num_actions
         self._target_entropy_start = self.target_entropy
         self._target_entropy_final = (
             target_entropy_final * num_actions + self._entropy_shift if target_entropy_final is not None else None
@@ -329,12 +328,6 @@ class REPPO:
             device=self.device,
             store_next_obs=True,
         )
-
-    def test_mode(self) -> None:
-        self.policy.eval()
-
-    def train_mode(self) -> None:
-        self.policy.train()
 
     @staticmethod
     def _normalize(normalizer: nn.Module, x: torch.Tensor, update_stats: bool) -> torch.Tensor:

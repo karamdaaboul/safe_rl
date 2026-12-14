@@ -30,5 +30,6 @@ pytest
 
 # Optional simulators (install when needed):
 #   CRAX (JAX/MJX, GPU):        pip install -e ".[crax]"
+#   Safe MuJoCo Playground:     pip install -e ".[safe-mjx]"
 #   mjlab / Unitree:            pip install mjlab
 #   Brax, MuJoCo Playground, ManiSkill: install the simulator's own package

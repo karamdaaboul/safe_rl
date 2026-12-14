@@ -185,12 +185,6 @@ class PPOL_PID(PPO):
             device=self.device,
         )
 
-    def test_mode(self) -> None:
-        self.policy.eval()
-
-    def train_mode(self) -> None:
-        self.policy.train()
-
     def act(self, obs: torch.Tensor, critic_obs: torch.Tensor) -> torch.Tensor:
         # Reuse PPO.act for actions/value/log-prob/obs bookkeeping, then add the
         # cost-critic value (shape (batch_size, num_costs)) that PPO doesn't track.

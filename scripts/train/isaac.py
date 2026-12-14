@@ -14,7 +14,7 @@ It can be used standalone or as part of a wandb sweep.
 Usage:
     # Standalone training
     python scripts/train/isaac.py --task Isaac-Velocity-Flat-H1-v0 --num_envs 4096
-    
+
     # With wandb sweep
     wandb sweep sweeps/safe_ppo_sweep.yaml
     wandb agent SWEEP_ID
@@ -28,8 +28,6 @@ import os
 import sys
 from datetime import datetime
 from typing import Any, Dict
-
-import yaml
 
 # Add unitree_rl_lab to the path if it is not installed (set UNITREE_RL_LAB_PATH to its checkout)
 unitree_rl_lab_path = os.environ.get("UNITREE_RL_LAB_PATH")
@@ -133,9 +131,6 @@ parser.add_argument("--energy_weight", type=float, help="Energy penalty weight")
 parser.add_argument("--feet_air_time_weight", type=float, help="Feet air time reward weight")
 parser.add_argument("--air_time_variance_weight", type=float, help="Air time variance penalty weight")
 
-# Configuration file (fallback)
-parser.add_argument("--config", type=str, default="config/safety_gymnasium/ppo.yaml", help="Path to config file")
-
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
 # append AppLauncher cli args
@@ -182,13 +177,6 @@ torch.backends.cuda.matmul.allow_tf32 = True
 torch.backends.cudnn.allow_tf32 = True
 torch.backends.cudnn.deterministic = False
 torch.backends.cudnn.benchmark = False
-
-
-def load_config(config_path: str) -> Dict[str, Any]:
-    """Load configuration from YAML file."""
-    with open(config_path, "r") as f:
-        config = yaml.safe_load(f)
-    return config
 
 
 def update_config_from_args(config: Dict[str, Any], args_cli) -> Dict[str, Any]:

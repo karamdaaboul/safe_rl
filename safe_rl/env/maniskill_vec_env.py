@@ -103,12 +103,6 @@ class ManiSkillVecEnv(VecEnv):
         self.num_actions = int(self._env.single_action_space.shape[0])
         self.num_obs = int(self._env.single_observation_space.shape[0])
         self.cfg = {"env_id": env_id, "obs_mode": obs_mode, "reward_mode": reward_mode}
-        # The reference DERIVES the discount from the episode length rather than
-        # using a locomotion-style 0.99:  gamma = 1 - 10/max_episode_steps
-        # (trudi/src/torchrl/envs.py). PickCube's 50-step episodes give gamma = 0.8;
-        # 0.99 would give a ~100-step effective horizon on a 50-step task. Exposed
-        # here so configs//callers can assert against it.
-        self.suggested_gamma = 1.0 - 10.0 / max(self.max_episode_length, 1)
         self.cost_limits = None
         self._seed = seed
         self._last_obs: torch.Tensor | None = None

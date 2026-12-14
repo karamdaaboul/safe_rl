@@ -13,7 +13,6 @@ from .torch_utils import (
     trainable_parameters,
 )
 from .utils import (
-    TensorAverageMeterDict,
     resolve_nn_activation,
     split_and_pad_trajectories,
     store_code_state,
@@ -24,7 +23,6 @@ from .utils import (
 __all__ = [
     "Logger",
     "NStepReturnAggregator",
-    "TensorAverageMeterDict",
     "configure_console_logging",
     "conjugate_gradients",
     "flatten_tensor_sequence",

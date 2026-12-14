@@ -282,7 +282,7 @@ class RolloutStorage:
             padded_rnd_state_trajectories = None
 
         mini_batch_size = self.num_envs // num_mini_batches
-        for ep in range(num_epochs):
+        for _ in range(num_epochs):
             first_traj = 0
             for i in range(num_mini_batches):
                 start = i * mini_batch_size
@@ -316,21 +316,6 @@ class RolloutStorage:
                 # then take only time steps after dones (flattens num envs and time dimensions),
                 # take a batch of trajectories and finally reshape back to [num_layers, batch, hidden_dim]
                 last_was_done = last_was_done.permute(1, 0)
-                # hid_a_batch = [
-                #    saved_hidden_states.permute(2, 0, 1, 3)[last_was_done][first_traj:last_traj]
-                #    .transpose(1, 0)
-                #    .contiguous()
-                #    for saved_hidden_states in self.saved_hidden_states_a
-                # ]
-                # hid_c_batch = [
-                #    saved_hidden_states.permute(2, 0, 1, 3)[last_was_done][first_traj:last_traj]
-                #    .transpose(1, 0)
-                #    .contiguous()
-                #    for saved_hidden_states in self.saved_hidden_states_c
-                # ]
-                ## remove the tuple for GRU
-                # hid_a_batch = hid_a_batch[0] if len(hid_a_batch) == 1 else hid_a_batch
-                # hid_c_batch = hid_c_batch[0] if len(hid_c_batch) == 1 else hid_c_batch
 
                 yield obs_batch, privileged_obs_batch, actions_batch, values_batch, advantages_batch, returns_batch, old_actions_log_prob_batch, old_mu_batch, old_sigma_batch, (
                     None,
