@@ -166,9 +166,6 @@ class CUP:
         )
 
     def act(self, obs, critic_obs):
-        if self.policy.is_recurrent:
-            self.transition.hidden_states = self.policy.get_hidden_states()
-
         self.transition.actions = self.policy.act(obs).detach()
         self.transition.values = self.policy.evaluate(critic_obs).detach()
         self.transition.cost_values = self.policy.evaluate_cost(critic_obs).detach()
@@ -221,10 +218,7 @@ class CUP:
             mean_symmetry_loss = None
 
         # generator for mini batches
-        if self.policy.is_recurrent:
-            generator = self.storage.recurrent_mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
-        else:
-            generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
+        generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
 
         # iterate over batches
         # Note: RolloutStorageCMDP yields 15 elements including cost data
@@ -241,8 +235,6 @@ class CUP:
             old_actions_log_prob_batch,
             old_mu_batch,
             old_sigma_batch,
-            hid_states_batch,
-            masks_batch,
             rnd_state_batch,
         ) in generator:
 
@@ -283,13 +275,11 @@ class CUP:
             # Recompute actions log prob and entropy for current batch of transitions
             # Note: we need to do this because we updated the policy with the new parameters
             # -- actor
-            self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+            self.policy.act(obs_batch)
             actions_log_prob_batch = self.policy.get_actions_log_prob(actions_batch)
             # -- critic
-            value_batch = self.policy.evaluate(critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
-            cost_value_batch = self.policy.evaluate_cost(
-                critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1]
-            )
+            value_batch = self.policy.evaluate(critic_obs_batch)
+            cost_value_batch = self.policy.evaluate_cost(critic_obs_batch)
             # -- entropy
             # we only keep the entropy of the first augmentation (the original one)
             mu_batch = self.policy.action_mean[:original_batch_size]
@@ -354,9 +344,7 @@ class CUP:
 
             # Cost value function loss: the cost critic is the baseline of the cost GAE that the
             # Phase-2 projection uses, so it is fitted here alongside the reward critic.
-            if getattr(self.policy, "is_distributional_cost_critic", False):
-                cost_losses = self.policy.cost_critic.loss(self.policy._cost_logits, returns_cost_batch).mean(dim=0)
-            elif self.use_clipped_cost_loss:
+            if self.use_clipped_cost_loss:
                 cost_clipped = target_cost_values_batch + (cost_value_batch - target_cost_values_batch).clamp(
                     -self.clip_param, self.clip_param
                 )
@@ -545,10 +533,7 @@ class CUP:
         # Phase 2 update loop with early stopping based on KL divergence
         for epoch in range(self.num_learning_epochs):
             # Generator for mini batches (same as Phase 1, includes cost data)
-            if self.policy.is_recurrent:
-                generator = self.storage.recurrent_mini_batch_generator(self.num_mini_batches, 1)
-            else:
-                generator = self.storage.mini_batch_generator(self.num_mini_batches, 1)
+            generator = self.storage.mini_batch_generator(self.num_mini_batches, 1)
 
             epoch_kl = 0
             epoch_constraint_loss = 0
@@ -568,8 +553,6 @@ class CUP:
                     old_actions_log_prob_batch,
                     old_mu_batch,
                     old_sigma_batch,
-                    hid_states_batch,
-                    masks_batch,
                     rnd_state_batch,
                 ) = batch
 
@@ -581,14 +564,14 @@ class CUP:
                         ) / (cost_advantages_batch[:, cost_idx].std() + 1e-8)
 
                 # Forward pass to get current policy distribution
-                self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+                self.policy.act(obs_batch)
                 actions_log_prob_batch = self.policy.get_actions_log_prob(actions_batch)
                 mu_batch = self.policy.action_mean
                 sigma_batch = self.policy.action_std
 
                 # KL from the Phase-1 policy pi_{k+1/2}
                 with torch.no_grad():
-                    anchor.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+                    anchor.act(obs_batch)
                     half_mu_batch = anchor.action_mean
                     half_sigma_batch = anchor.action_std
                 kl_divergence = self._compute_kl_divergence(half_mu_batch, half_sigma_batch, mu_batch, sigma_batch)

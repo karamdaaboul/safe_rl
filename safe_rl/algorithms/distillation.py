@@ -4,14 +4,14 @@ import torch.nn as nn
 import torch.optim as optim
 
 # safe-rl
-from safe_rl.models import StudentTeacher, StudentTeacherRecurrent
+from safe_rl.models import StudentTeacher
 from safe_rl.storage import RolloutStorage
 
 
 class Distillation:
     """Distillation algorithm for training a student model to mimic a teacher model."""
 
-    policy: StudentTeacher | StudentTeacherRecurrent
+    policy: StudentTeacher
     """The student teacher model."""
 
     def __init__(
@@ -45,7 +45,6 @@ class Distillation:
         self.storage = None  # initialized later
         self.optimizer = optim.Adam(self.policy.parameters(), lr=learning_rate)
         self.transition = RolloutStorage.Transition()
-        self.last_hidden_states = None
 
         # distillation parameters
         self.num_learning_epochs = num_learning_epochs
@@ -103,9 +102,7 @@ class Distillation:
         cnt = 0
 
         for epoch in range(self.num_learning_epochs):
-            self.policy.reset(hidden_states=self.last_hidden_states)
-            self.policy.detach_hidden_states()
-            for obs, _, _, privileged_actions, dones in self.storage.generator():
+            for obs, _, _, privileged_actions, _ in self.storage.generator():
 
                 # inference the student for gradient computation
                 actions = self.policy.act_inference(obs)
@@ -127,17 +124,10 @@ class Distillation:
                     if self.max_grad_norm:
                         nn.utils.clip_grad_norm_(self.policy.student.parameters(), self.max_grad_norm)
                     self.optimizer.step()
-                    self.policy.detach_hidden_states()
                     loss = 0
-
-                # reset dones
-                self.policy.reset(dones.view(-1))
-                self.policy.detach_hidden_states(dones.view(-1))
 
         mean_behavior_loss /= cnt
         self.storage.clear()
-        self.last_hidden_states = self.policy.get_hidden_states()
-        self.policy.detach_hidden_states()
 
         # construct the loss dictionary
         loss_dict = {"behavior": mean_behavior_loss}

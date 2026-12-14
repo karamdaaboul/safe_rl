@@ -153,12 +153,6 @@ class PPOL_PID(PPO):
         # Cost-specific parameters (the rest of the PPO hyperparameters are set by super)
         self.cost_loss_coef = cost_loss_coef
         self.use_clipped_cost_loss = use_clipped_cost_loss
-        if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss" and self.use_clipped_cost_loss:
-            print(
-                "[PPOL_PID] use_clipped_cost_loss=True is incompatible with HL-Gauss cost critic; "
-                "forcing use_clipped_cost_loss=False."
-            )
-            self.use_clipped_cost_loss = False
 
         # RND compatibility (super sets self.rnd/self.rnd_optimizer to None; the
         # runner also reads self.intrinsic_rewards, which PPOL-PID never populates).
@@ -291,8 +285,6 @@ class PPOL_PID(PPO):
             old_actions_log_prob_batch,
             old_mu_batch,
             old_sigma_batch,
-            hid_states_batch,
-            masks_batch,
             rnd_state_batch,
         ) = batch
 
@@ -306,12 +298,10 @@ class PPOL_PID(PPO):
                     ) / (cost_advantages_batch[:, cost_idx].std() + 1e-8)
 
         # Forward pass
-        self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+        self.policy.act(obs_batch)
         actions_log_prob_batch = self.policy.get_actions_log_prob(actions_batch)
-        value_batch = self.policy.evaluate(critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
-        cost_value_batch_all = self.policy.evaluate_cost(
-            critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1]
-        )
+        value_batch = self.policy.evaluate(critic_obs_batch)
+        cost_value_batch_all = self.policy.evaluate_cost(critic_obs_batch)
 
         mu_batch = self.policy.action_mean
         sigma_batch = self.policy.action_std
@@ -370,9 +360,7 @@ class PPOL_PID(PPO):
             value_loss = (returns_batch - value_batch).pow(2).mean()
 
         # Cost value function losses
-        if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss":
-            cost_losses_all = self.policy.cost_critic.loss(self.policy._cost_logits, returns_cost_batch).mean(dim=0)
-        elif self.use_clipped_cost_loss:
+        if self.use_clipped_cost_loss:
             cost_clipped = target_cost_values_batch + (cost_value_batch_all - target_cost_values_batch).clamp(
                 -self.clip_param, self.clip_param
             )
@@ -417,10 +405,7 @@ class PPOL_PID(PPO):
         mean_cost_loss = 0
         mean_surrogate_loss = 0
 
-        if self.policy.is_recurrent:
-            generator = self.storage.recurrent_mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
-        else:
-            generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
+        generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
 
         for batch in generator:
             value_loss, cost_loss, surrogate_loss = self._update_policy(batch, current_costs)
@@ -519,10 +504,6 @@ class PPOL_PID(PPO):
         """Validate cost critic output dimensions."""
         if getattr(self.policy, "cost_critic", None) is None:
             raise ValueError("PPOL-PID requires a policy with a cost_critic; use ActorCriticCost")
-
-        # HL-Gauss head outputs num_costs * num_bins; skip the linear-layer heuristic.
-        if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss":
-            return
 
         last_layer = None
         for module in reversed(list(self.policy.cost_critic.modules())):

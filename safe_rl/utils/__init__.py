@@ -12,13 +12,7 @@ from .torch_utils import (
     set_param_values_to_parameters,
     trainable_parameters,
 )
-from .utils import (
-    resolve_nn_activation,
-    split_and_pad_trajectories,
-    store_code_state,
-    string_to_callable,
-    unpad_trajectories,
-)
+from .utils import resolve_nn_activation, store_code_state, string_to_callable
 
 __all__ = [
     "Logger",
@@ -31,9 +25,7 @@ __all__ = [
     "get_logger",
     "resolve_nn_activation",
     "set_param_values_to_parameters",
-    "split_and_pad_trajectories",
     "store_code_state",
     "string_to_callable",
     "trainable_parameters",
-    "unpad_trajectories",
 ]

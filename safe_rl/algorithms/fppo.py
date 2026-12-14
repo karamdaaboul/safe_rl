@@ -111,12 +111,6 @@ class FPPO:
         self.value_loss_coef = value_loss_coef
         self.cost_loss_coef = cost_loss_coef
         self.use_clipped_cost_loss = use_clipped_cost_loss
-        if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss" and self.use_clipped_cost_loss:
-            print(
-                "[FPPO] use_clipped_cost_loss=True is incompatible with HL-Gauss cost critic; "
-                "forcing use_clipped_cost_loss=False."
-            )
-            self.use_clipped_cost_loss = False
         self.entropy_coef = entropy_coef
         self.gamma = gamma
         self.lam = lam
@@ -257,8 +251,6 @@ class FPPO:
         )
 
     def act(self, obs, critic_obs):
-        if self.policy.is_recurrent:
-            self.transition.hidden_states = self.policy.get_hidden_states()
         self.transition.actions = self.policy.act(obs).detach()
         self.transition.values = self.policy.evaluate(critic_obs).detach()
         self.transition.cost_values = self.policy.evaluate_cost(critic_obs).detach()
@@ -361,10 +353,7 @@ class FPPO:
         num_updates = 0
         aborted = 0.0
 
-        if self.policy.is_recurrent:
-            generator = self.storage.recurrent_mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
-        else:
-            generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
+        generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
 
         for (
             obs_batch,
@@ -379,8 +368,6 @@ class FPPO:
             old_actions_log_prob_batch,
             old_mu_batch,
             old_sigma_batch,
-            hid_states_batch,
-            masks_batch,
             rnd_state_batch,
         ) in generator:
 
@@ -389,9 +376,9 @@ class FPPO:
                     advantages_batch = (advantages_batch - advantages_batch.mean()) / (advantages_batch.std() + 1e-8)
 
             # Forward pass
-            self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+            self.policy.act(obs_batch)
             actions_log_prob_batch = self.policy.get_actions_log_prob(actions_batch)
-            value_batch = self.policy.evaluate(critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
+            value_batch = self.policy.evaluate(critic_obs_batch)
             mu_batch = self.policy.action_mean
             sigma_batch = self.policy.action_std
             entropy_batch = self.policy.entropy
@@ -444,9 +431,7 @@ class FPPO:
             cost_value_loss = torch.tensor(0.0, device=self.device)
             if target_cost_values_batch is not None and returns_cost_batch is not None:
                 cost_value_batch = self.policy.evaluate_cost(critic_obs_batch)
-                if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss":
-                    cost_value_loss = self.policy.cost_critic.loss(self.policy._cost_logits, returns_cost_batch).mean()
-                elif self.use_clipped_cost_loss:
+                if self.use_clipped_cost_loss:
                     cost_value_clipped = target_cost_values_batch + (cost_value_batch - target_cost_values_batch).clamp(
                         -self.clip_param, self.clip_param
                     )
@@ -471,7 +456,7 @@ class FPPO:
 
             # Post-step KL vs the rollout policy — captures actual policy displacement per update.
             with torch.no_grad():
-                self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+                self.policy.act(obs_batch)
                 new_mu = self.policy.action_mean
                 new_sigma = self.policy.action_std
                 kl_post = (
@@ -530,7 +515,7 @@ class FPPO:
 
         # Full rollout batch via indexed generator — strips the runner's inference-mode flag.
         batch = next(self.storage.mini_batch_generator(1, 1))
-        (obs_b, _, actions_b, _, _, _, _, cost_adv_b, _, old_logp_b, old_mu_b, old_sigma_b, _, _, _) = batch
+        (obs_b, _, actions_b, _, _, _, _, cost_adv_b, _, old_logp_b, old_mu_b, old_sigma_b, _) = batch
 
         # Per-constraint cost-surrogate gradients at θ_predictor, stacked as columns.
         a_mat, any_nonzero = self._compute_constraint_gradients(actor_params, obs_b, actions_b, old_logp_b, cost_adv_b)
@@ -887,9 +872,6 @@ class FPPO:
     def _validate_and_fix_cost_critic(self):
         if getattr(self.policy, "cost_critic", None) is None:
             raise ValueError("FPPO requires a policy with a cost_critic; use ActorCriticCost")
-        # HL-Gauss head outputs num_costs * num_bins; skip the linear-layer heuristic.
-        if getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss":
-            return
         last_layer = None
         for module in reversed(list(self.policy.cost_critic.modules())):
             if isinstance(module, torch.nn.Linear):

@@ -24,8 +24,6 @@ class SafeSACActorCritic(nn.Module):
     The policy outputs actions in [-1, 1] via tanh squashing.
     """
 
-    is_recurrent = False
-
     def __init__(
         self,
         num_actor_obs: int,
@@ -208,8 +206,7 @@ class SafeSACActorCritic(nn.Module):
             self.critic_obs_normalizer = nn.Identity()
 
     def reset(self, dones: torch.Tensor | None = None) -> None:
-        """Reset method for compatibility with recurrent policies."""
-        pass
+        """Nothing to reset: the policy keeps no per-environment state."""
 
     def forward(self) -> NoReturn:
         raise NotImplementedError

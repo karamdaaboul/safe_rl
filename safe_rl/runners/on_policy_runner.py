@@ -211,8 +211,6 @@ class OnPolicyRunner:
         timeouts = infos.get("time_outs")
         if timeouts is None or not timeouts.any():
             return infos
-        if self.alg.policy.is_recurrent:
-            raise ValueError("Final-observation PPO bootstrapping requires a feed-forward policy.")
         key = "final_critic_observation" if self.privileged_obs_type is not None else "final_observation"
         final_obs = infos.get(key)
         if final_obs is None:

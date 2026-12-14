@@ -32,13 +32,11 @@ _MODELS = (
     "critic",
     "actor_critic",
     "actor_critic_cost",
-    "actor_critic_recurrent",
     "reppo_actor_critic",
     "sac_actor_critic",
     "safe_sac_actor_critic",
     "stochastic_actor_critic_base",
     "student_teacher",
-    "student_teacher_recurrent",
     "td3_actor_critic",
 )
 _ENV_WRAPPERS = (

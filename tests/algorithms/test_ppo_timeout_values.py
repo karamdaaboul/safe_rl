@@ -43,7 +43,7 @@ def test_runner_evaluates_final_observations_without_updating_normalizers(privil
     internal = EmpiricalNormalization([2])
     internal(torch.tensor([[1.0, 2.0], [3.0, 4.0]]))
     before = {key: value.clone() for key, value in internal.state_dict().items()}
-    policy = SimpleNamespace(is_recurrent=False, critic_obs_normalizer=internal)
+    policy = SimpleNamespace(critic_obs_normalizer=internal)
     policy.evaluate = lambda obs: internal(obs).sum(-1, keepdim=True)
     runner.alg = SimpleNamespace(policy=policy, transition=SimpleNamespace(values=torch.zeros(2, 1)))
     actor_final = torch.tensor([[3.0, 7.0], [10.0, 20.0]])
@@ -70,6 +70,6 @@ def test_missing_final_critic_observation_fails():
     runner = OnPolicyRunner.__new__(OnPolicyRunner)
     runner.device = "cpu"
     runner.privileged_obs_type = "critic"
-    runner.alg = SimpleNamespace(policy=SimpleNamespace(is_recurrent=False))
+    runner.alg = SimpleNamespace(policy=SimpleNamespace())
     with pytest.raises(RuntimeError, match="final_critic_observation"):
         runner._add_timeout_values({"time_outs": torch.ones(1), "final_observation": torch.zeros(1, 2)})

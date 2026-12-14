@@ -41,8 +41,6 @@ from safe_rl.modules.normalization import EmpiricalNormalization
 class StochasticActorCriticBase(nn.Module):
     """Actor, observation normalizers, and the squashed action distribution."""
 
-    is_recurrent = False
-
     def __init__(
         self,
         num_actor_obs: int,

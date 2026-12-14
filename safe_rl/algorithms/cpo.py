@@ -162,8 +162,6 @@ class CPO:
         )
 
     def act(self, obs: torch.Tensor, critic_obs: torch.Tensor) -> torch.Tensor:
-        if self.policy.is_recurrent:
-            self.transition.hidden_states = self.policy.get_hidden_states()
         self.transition.actions = self.policy.act(obs).detach()
         self.transition.values = self.policy.evaluate(critic_obs).detach()
         self.transition.cost_values = self.policy.evaluate_cost(critic_obs).detach()
@@ -436,8 +434,6 @@ class CPO:
             old_actions_log_prob_batch,
             old_mu_batch,
             old_sigma_batch,
-            _hid_states_batch,
-            _masks_batch,
             _rnd_state_batch,
         ) = batch
 
@@ -527,8 +523,6 @@ class CPO:
         mean_value_loss = 0.0
         mean_cost_value_loss = 0.0
 
-        if self.policy.is_recurrent:
-            raise NotImplementedError("CPO currently supports feed-forward policies only.")
         generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
 
         for (
@@ -544,8 +538,6 @@ class CPO:
             _old_actions_log_prob_batch,
             _old_mu_batch,
             _old_sigma_batch,
-            _hid_states_batch,
-            _masks_batch,
             _rnd_state_batch,
         ) in generator:
             value_batch = self.policy.evaluate(critic_obs_batch)

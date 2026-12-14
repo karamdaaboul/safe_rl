@@ -1,7 +1,6 @@
 """Building blocks for neural models: networks, normalizers and action-bound helpers."""
 
 from .map_encoder import MapAttentionEncoder, build_obs_encoder
-from .memory import Memory
 from .mlp import MLP
 from .normalization import EmpiricalDiscountedVariationNormalization, EmpiricalNormalization
 from .reward_normalization import RewardNormalization
@@ -17,7 +16,6 @@ __all__ = [
     "HyperMLP",
     "HyperPredictor",
     "MapAttentionEncoder",
-    "Memory",
     "RewardNormalization",
     "Scaler",
     "SimbaV2",

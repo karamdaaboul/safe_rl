@@ -5,7 +5,7 @@ from copy import deepcopy
 from typing import Any
 
 from safe_rl.models.actor_critic import ActorCritic
-from safe_rl.models.critic import CategoricalCostCritic, HLGaussCostCritic, StandardCritic
+from safe_rl.models.critic import StandardCritic
 
 
 class ActorCriticCost(ActorCritic):
@@ -38,7 +38,7 @@ class ActorCriticCost(ActorCritic):
             num_actions: Dimension of action space.
             num_costs: Number of constraint cost heads. The runner injects this from
                 `len(cost_limits)`. Must be > 0.
-            cost_critic_kwargs: Cost-critic MLP parameters (loss_type, hidden_dims, activation, ...).
+            cost_critic_kwargs: Cost-critic MLP parameters (hidden_dims, activation, ...).
             **kwargs: Forwarded to `ActorCritic` (actor/critic type, normalization, ...).
         """
         super().__init__(num_actor_obs, num_critic_obs, num_actions, **kwargs)
@@ -58,39 +58,13 @@ class ActorCriticCost(ActorCritic):
         # ==================== Cost critic ====================
         # Shares the reward critic's observation normalizer and input width, so it sees exactly
         # the same (normalized) critic observations as V_R(s).
-        loss_type = cost_critic_kwargs.pop("loss_type", "mse")
-        self.cost_critic_loss_type = loss_type
-        if loss_type == "mse":
-            self.cost_critic = StandardCritic(
-                num_obs=num_critic_obs,
-                num_actions=0,
-                output_dim=num_costs,
-                **cost_critic_kwargs,
-            )
-        elif loss_type == "hlgauss":
-            self.cost_critic = HLGaussCostCritic(
-                num_obs=num_critic_obs,
-                num_costs=num_costs,
-                **cost_critic_kwargs,
-            )
-        elif loss_type == "categorical":
-            self.cost_critic = CategoricalCostCritic(
-                num_obs=num_critic_obs,
-                num_costs=num_costs,
-                **cost_critic_kwargs,
-            )
-        else:
-            raise ValueError(
-                f"Unknown cost_critic loss_type: {loss_type!r}. Must be 'mse', 'hlgauss' or 'categorical'."
-            )
-        print(f"Cost critic ({loss_type}): {self.cost_critic}")
-
-    @property
-    def is_distributional_cost_critic(self) -> bool:
-        """True for classification-based cost critics (HL-Gauss / categorical), which output
-        per-cost logits over a fixed support instead of a scalar and are trained with
-        cross-entropy. Callers use this to select the distributional loss/decoding path."""
-        return self.cost_critic_loss_type in ("hlgauss", "categorical")
+        self.cost_critic = StandardCritic(
+            num_obs=num_critic_obs,
+            num_actions=0,
+            output_dim=num_costs,
+            **cost_critic_kwargs,
+        )
+        print(f"Cost critic: {self.cost_critic}")
 
     def evaluate_cost(self, critic_observations: torch.Tensor, **kwargs: dict[str, Any]) -> torch.Tensor:
         """Evaluate the cost-value function.
@@ -99,13 +73,4 @@ class ActorCriticCost(ActorCritic):
             cost_value: [batch_size, num_costs].
         """
         critic_observations = self.critic_obs_normalizer(critic_observations)
-        if self.is_distributional_cost_critic:
-            logits = self.cost_critic(critic_observations)
-            self._cost_logits = logits
-            # Always decode as the expected value here. GAE requires an unbiased
-            # baseline, so the standard `evaluate_cost` path must not return CVaR
-            # (which is the upper-tail expectation and biases A_C globally negative,
-            # closing the P3O ReLU gate). Risk-sensitive callers decode the cached
-            # `_cost_logits` with `cost_critic.cvar_value`.
-            return self.cost_critic.expected_value(logits)
         return self.cost_critic(critic_observations)

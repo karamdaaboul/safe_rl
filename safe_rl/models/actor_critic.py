@@ -11,8 +11,6 @@ from safe_rl.modules.normalization import EmpiricalNormalization
 
 
 class ActorCritic(nn.Module):
-    is_recurrent = False
-
     def __init__(
         self,
         num_actor_obs: int,

@@ -19,8 +19,6 @@ class TD3ActorCritic(nn.Module):
     - Frozen target networks updated via Polyak averaging
     """
 
-    is_recurrent = False
-
     def __init__(
         self,
         num_actor_obs: int,

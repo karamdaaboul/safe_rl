@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -60,15 +59,6 @@ class P3O(PPO):
         clip_cost_surrogate: bool = False,
         adaptive_penalty: bool = True,
         constraint_margin: float = 0.85,
-        cvar_alpha: Optional[float] = None,
-        cvar_alpha_start: Optional[float] = None,
-        cvar_alpha_end: Optional[float] = None,
-        cvar_alpha_schedule: str = "constant",
-        cvar_alpha_warmup_iters: int = 0,
-        cvar_alpha_anneal_iters: int = 0,
-        use_cvar_in_gate: bool = False,
-        cvar_gate_coef: float = 1.0,
-        cvar_gate_clip: Optional[float] = None,
         # Backward compatibility
         rnd_cfg: Optional[Dict[str, Any]] = None,
         symmetry_cfg: Optional[Dict[str, Any]] = None,
@@ -118,43 +108,6 @@ class P3O(PPO):
         # Validate and fix cost critic output dimensions
         self._validate_and_fix_cost_critic()
 
-        # CVaR curriculum + gate anchor. cvar_alpha is the constant fallback when
-        # cvar_alpha_start is not set, so existing configs keep their behavior.
-        # alpha=1 reduces cvar_value to expected_value, so a curriculum starting at
-        # 1.0 is mathematically equivalent to today's expected-value-only training.
-        is_hlgauss = getattr(self.policy, "cost_critic_loss_type", None) == "hlgauss"
-        self.cvar_alpha_start = cvar_alpha_start if cvar_alpha_start is not None else cvar_alpha
-        self.cvar_alpha_end = cvar_alpha_end if cvar_alpha_end is not None else self.cvar_alpha_start
-        self.cvar_alpha_schedule = cvar_alpha_schedule
-        self.cvar_alpha_warmup_iters = int(cvar_alpha_warmup_iters)
-        self.cvar_alpha_anneal_iters = int(cvar_alpha_anneal_iters)
-        if self.cvar_alpha_schedule not in ("constant", "linear", "cosine"):
-            raise ValueError(
-                f"cvar_alpha_schedule must be 'constant', 'linear', or 'cosine'; got {self.cvar_alpha_schedule!r}"
-            )
-        for _name, _val in (("cvar_alpha_start", self.cvar_alpha_start), ("cvar_alpha_end", self.cvar_alpha_end)):
-            if _val is not None and not (0.0 < _val <= 1.0):
-                raise ValueError(f"{_name} must be in (0, 1]; got {_val}")
-
-        self.use_cvar_in_gate = bool(use_cvar_in_gate)
-        self.cvar_gate_coef = float(cvar_gate_coef)
-        self.cvar_gate_clip = cvar_gate_clip
-        if self.use_cvar_in_gate and not is_hlgauss:
-            raise ValueError(
-                "use_cvar_in_gate=True requires an HL-Gauss cost critic "
-                "(set policy.cost_critic_kwargs.loss_type=hlgauss)."
-            )
-
-        self._current_cvar_alpha = self.cvar_alpha_start
-        if self._current_cvar_alpha is not None and is_hlgauss:
-            self.policy.cost_critic.cvar_alpha = self._current_cvar_alpha
-            print(
-                f"[P3O] CVaR enabled: alpha={self._current_cvar_alpha} "
-                f"schedule={self.cvar_alpha_schedule} "
-                f"warmup={self.cvar_alpha_warmup_iters} anneal={self.cvar_alpha_anneal_iters} "
-                f"gate_anchor={'on' if self.use_cvar_in_gate else 'off'}"
-            )
-
         # Two-group optimizer (replaces PPO's single-group optimizer built in
         # super().__init__): actor + value critic share the (KL-adaptive) actor LR;
         # the cost critic gets its own (typically higher, fixed) LR so it can chase the
@@ -183,13 +136,6 @@ class P3O(PPO):
         self.gamma_cost = gamma_cost if gamma_cost is not None else gamma
         self.cost_loss_coef = cost_loss_coef
         self.use_clipped_cost_loss = use_clipped_cost_loss
-        if getattr(self.policy, "is_distributional_cost_critic", False) and self.use_clipped_cost_loss:
-            print(
-                "[P3O] use_clipped_cost_loss=True is incompatible with a distributional "
-                f"({self.policy.cost_critic_loss_type}) cost critic; forcing use_clipped_cost_loss=False."
-            )
-            self.use_clipped_cost_loss = False
-
         # Adaptive penalty parameters
         self.rho = rho  # Penalty factor multiplier (ρ > 1)
         self.kappa_max = kappa_max  # Maximum penalty factor
@@ -260,23 +206,6 @@ class P3O(PPO):
 
         # param_groups[0] is always actor+value; cost critic (if present) is in group 1.
         self.optimizer.param_groups[0]["lr"] = self.learning_rate
-
-    def _compute_cvar_alpha(self, iteration: int) -> Optional[float]:
-        a0 = self.cvar_alpha_start
-        if a0 is None:
-            return None
-        a1 = self.cvar_alpha_end
-        w, T = self.cvar_alpha_warmup_iters, self.cvar_alpha_anneal_iters
-        if self.cvar_alpha_schedule == "constant" or T <= 0:
-            return a0
-        if iteration < w:
-            return a0
-        if iteration >= w + T:
-            return a1
-        progress = (iteration - w) / T
-        if self.cvar_alpha_schedule == "linear":
-            return a0 + (a1 - a0) * progress
-        return a1 + 0.5 * (a0 - a1) * (1.0 + math.cos(math.pi * progress))
 
     def constraint_violation_detected(
         self, current_costs: List[torch.Tensor], cost_advantages_batch: Optional[List[torch.Tensor]] = None
@@ -370,8 +299,6 @@ class P3O(PPO):
             old_actions_log_prob_batch,
             old_mu_batch,
             old_sigma_batch,
-            hid_states_batch,
-            masks_batch,
             rnd_state_batch,
         ) = batch
 
@@ -396,43 +323,20 @@ class P3O(PPO):
                 advantages_batch = (advantages_batch - advantages_batch.mean()) / (advantages_batch.std() + 1e-8)
                 # Cost advantages: scale by std only — mean-centering would flip the sign of
                 # roughly half the unsafe samples and tell the policy they are "less unsafe than
-                # average", neutralizing the κ penalty. This is safe to do here because
-                # `evaluate_cost` always decodes V_cost as the expected value (not CVaR), so
-                # cost advantages are already naturally centered around zero.
+                # average", neutralizing the κ penalty. This is safe to do here because V_cost is
+                # an expected-value baseline, so cost advantages are already centered around zero.
                 for cost_idx in range(self.num_costs):
                     cost_advantages_batch[:, cost_idx] = cost_advantages_batch[:, cost_idx] / (
                         cost_advantages_batch[:, cost_idx].std() + 1e-8
                     )
 
         # Perform the action and value predictions
-        self.policy.act(obs_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+        self.policy.act(obs_batch)
         actions_log_prob_batch = self.policy.get_actions_log_prob(actions_batch)
-        value_batch = self.policy.evaluate(critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
+        value_batch = self.policy.evaluate(critic_obs_batch)
 
         # Single call to cost critic returns tensor with shape (batch_size, num_costs)
-        cost_value_batch_all = self.policy.evaluate_cost(
-            critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1]
-        )
-
-        # CVaR-anchored gate: decode the worst-α tail off the cached HL-Gauss logits
-        # without a second forward pass. The anchor is detached and clamped to [0, ...]
-        # so it can only ever open the ReLU gate further, never close it; closing the
-        # gate via a biased-upward signal would replicate the §4.1 silent-failure mode.
-        cvar_anchor_per_cost: Optional[torch.Tensor] = None
-        cvar_minus_exp_mean = 0.0
-        if self.use_cvar_in_gate and self._current_cvar_alpha is not None:
-            with torch.no_grad():
-                cvar_batch = self.policy.cost_critic.cvar_value(
-                    self.policy._cost_logits, alpha=self._current_cvar_alpha
-                )
-                cvar_minus_exp = cvar_batch - cost_value_batch_all
-                anchor = cvar_minus_exp.mean(dim=0)
-                if self.cvar_gate_clip is not None:
-                    anchor = anchor.clamp(min=0.0, max=self.cvar_gate_clip)
-                else:
-                    anchor = anchor.clamp(min=0.0)
-                cvar_anchor_per_cost = anchor
-                cvar_minus_exp_mean = float(cvar_minus_exp.mean().item())
+        cost_value_batch_all = self.policy.evaluate_cost(critic_obs_batch)
 
         mu_batch = self.policy.action_mean
         sigma_batch = self.policy.action_std
@@ -484,8 +388,6 @@ class P3O(PPO):
                 else:
                     surrogate_cost_loss = (cost_adv * ratio).mean()
                 gate_input = surrogate_cost_loss + (1.0 - self.gamma_cost) * Jc
-                if cvar_anchor_per_cost is not None:
-                    gate_input = gate_input + self.cvar_gate_coef * cvar_anchor_per_cost[cost_idx]
                 cost_penalty = self.kappa[cost_idx] * F.relu(gate_input)
                 total_cost_loss += cost_penalty
                 with torch.no_grad():
@@ -495,9 +397,6 @@ class P3O(PPO):
 
         batch_metrics["cost_penalty_term"] = cost_penalty_acc / active_cost_heads if active_cost_heads else 0.0
         batch_metrics["cost_gate_open_frac"] = gate_open_acc / active_cost_heads if active_cost_heads else 0.0
-        if cvar_anchor_per_cost is not None:
-            batch_metrics["cvar_anchor"] = float(cvar_anchor_per_cost.mean().item())
-            batch_metrics["cvar_minus_exp_mean"] = cvar_minus_exp_mean
 
         # Standard PPO reward surrogate (Equation 6)
         surrogate = -torch.squeeze(advantages_batch) * ratio
@@ -527,16 +426,7 @@ class P3O(PPO):
         # Cost value function losses with vectorized operations
         total_cost_critic_loss = 0
 
-        if getattr(self.policy, "is_distributional_cost_critic", False):
-            # _cost_logits cached by evaluate_cost call above
-            cost_losses_all = self.policy.cost_critic.loss(self.policy._cost_logits, returns_cost_batch).mean(dim=0)
-            # Saturation diagnostic: fraction of cost-return targets pinned at v_max. ~0 means
-            # the support is sized fine; sustained > 0 means raise v_max or use symlog support.
-            with torch.no_grad():
-                batch_metrics["cost_return_clip_frac"] = float(
-                    self.policy.cost_critic.clip_fraction(returns_cost_batch).item()
-                )
-        elif self.use_clipped_cost_loss:
+        if self.use_clipped_cost_loss:
             # Vectorized operations across all costs simultaneously
             cost_clipped = target_cost_values_batch + (cost_value_batch_all - target_cost_values_batch).clamp(
                 -self.clip_param, self.clip_param
@@ -557,7 +447,7 @@ class P3O(PPO):
 
         # Skip non-finite mini-batches instead of letting NaN poison the network.
         # max_grad_norm + advantage normalization should prevent this; if it fires
-        # repeatedly, lower kappa_max or cvar_alpha rather than ignoring the warning.
+        # repeatedly, lower kappa_max rather than ignoring the warning.
         if not torch.isfinite(total_loss):
             print(f"[P3O] Skipping non-finite loss at update: {total_loss.item()}")
             self.optimizer.zero_grad()
@@ -605,16 +495,7 @@ class P3O(PPO):
         """
         Main update function that coordinates the update of actor-critic networks.
         """
-        if iteration is not None and self.cvar_alpha_start is not None:
-            self._current_cvar_alpha = self._compute_cvar_alpha(iteration)
-            if hasattr(self.policy, "cost_critic") and self.policy.cost_critic is not None:
-                self.policy.cost_critic.cvar_alpha = self._current_cvar_alpha
-
-        # Determine the appropriate generator based on whether the model is recurrent
-        if self.policy.is_recurrent:
-            generator = self.storage.recurrent_mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
-        else:
-            generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
+        generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
 
         metrics_sum: Dict[str, float] = {}
         n_batches = 0
@@ -642,8 +523,6 @@ class P3O(PPO):
             "entropy": mean_metrics.pop("entropy", 0.0),
         }
         loss_dict.update(mean_metrics)
-        if self._current_cvar_alpha is not None:
-            loss_dict["cvar_alpha_current"] = float(self._current_cvar_alpha)
 
         return loss_dict
 
@@ -741,11 +620,6 @@ class P3O(PPO):
         # Check if the policy has a cost_critic
         if getattr(self.policy, "cost_critic", None) is None:
             raise ValueError("P3O requires a policy with a cost_critic; use ActorCriticCost")
-
-        # Distributional heads (HL-Gauss / categorical) output num_costs * num_bins; skip the
-        # linear-layer heuristic that assumes a scalar-per-cost head.
-        if getattr(self.policy, "is_distributional_cost_critic", False):
-            return
 
         # Get the last layer of the cost critic to check output dimension
         last_layer = None
