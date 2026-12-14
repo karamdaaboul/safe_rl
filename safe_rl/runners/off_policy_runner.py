@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import os
 import statistics
 import time
@@ -116,12 +115,6 @@ class OffPolicyRunner:
         # log pi_behavior(a|s) and the collection-time iteration, so TD(lambda) targets can be
         # audited for behavior/current-policy drift. Requires the policy to expose
         # `action_log_prob`; costs one extra actor forward per collection step when enabled.
-        self.store_behavior_logprob = bool(self.runner_cfg.get("store_behavior_logprob", False))
-        if self.store_behavior_logprob and not hasattr(self.actor_critic, "action_log_prob"):
-            raise ValueError(
-                "store_behavior_logprob=True requires the policy to implement action_log_prob(); "
-                f"{type(self.actor_critic).__name__} does not."
-            )
         # Periodic deterministic evaluation (Eval/* section in wandb). Off by default: it needs a
         # dedicated eval env (never the training env -- stepping that with deterministic actions
         # would corrupt open episodes, the replay stream and the Episode/ statistics).
@@ -261,7 +254,6 @@ class OffPolicyRunner:
                     # Select action (normalize obs for policy, but keep raw for buffer)
                     if global_step < self.start_random_steps:
                         action = self._sample_random_action()
-                        is_random = True
                     else:
                         obs_for_policy = self._obs_for_policy(obs)
                         # Use algorithm's act method if available (e.g., for shielding)
@@ -269,8 +261,6 @@ class OffPolicyRunner:
                             action = self.alg.act(obs_for_policy, eval_mode=False)
                         else:
                             action = self.actor_critic.act_with_noise(obs_for_policy)
-                        is_random = False
-                    behavior_log_prob = self._behavior_log_prob(obs, action, is_random)
 
                     # Step environment
                     next_obs, rewards, dones, infos = self.env.step(action.to(self.env.device))
@@ -316,12 +306,6 @@ class OffPolicyRunner:
                         next_obs=store_next_obs,
                         critic_obs=critic_obs,
                         next_critic_obs=store_next_critic_obs,
-                        behavior_log_prob=behavior_log_prob,
-                        policy_version=(
-                            None
-                            if behavior_log_prob is None
-                            else torch.full((obs.shape[0], 1), float(it), device=self.device)
-                        ),
                     )
 
                     # Update current observation
@@ -528,7 +512,7 @@ class OffPolicyRunner:
             "infos": infos,
             # Architecture provenance. Evaluation rebuilds the critics from a YAML `policy:`
             # block and then loads weights with strict=False, so a config that disagrees with
-            # the checkpoint (wrong n_quantiles, wrong num_atoms) silently yields a partially
+            # the checkpoint (wrong num_atoms, wrong hidden sizes) silently yields a partially
             # RANDOM critic. Recording what was actually built lets `load` say so out loud.
             # Purely informational: nothing reads it to construct anything.
             "policy_cfg": deepcopy(self.policy_cfg),
@@ -764,14 +748,9 @@ class OffPolicyRunner:
         """Raise when a checkpoint cannot supply every cost-critic tensor this run needs.
 
         ``strict=False`` above is deliberate -- checkpoints predating ``policy_cfg`` must keep
-        loading -- but it makes one failure mode invisible, and this is the one:
-
-        The dueling cost critic keeps the advantage stream under the attribute name ``network``,
-        so its state_dict keys are identical in name AND shape to a plain quantile critic's. A
-        pre-dueling checkpoint therefore loads the advantage stream byte-for-byte and leaves
-        ``value_network.*`` RANDOMLY INITIALIZED, with no exception and only a config-mismatch
-        warning. The resulting ``Q = V_random + A_old - mean_k A_old`` is off by a random level,
-        which is exactly the kind of wrong that reads as an algorithmic result.
+        loading -- but it hides one failure mode: a checkpoint that lacks some cost-critic tensors
+        loads the rest cleanly and leaves those RANDOMLY INITIALIZED, with no exception. A cost
+        value off by a random level reads as an algorithmic result, so this raises instead.
 
         Scoped to the cost critics on purpose: a general strict check would break the legacy
         checkpoints ``strict=False`` exists for.
@@ -798,36 +777,19 @@ class OffPolicyRunner:
         This exists because of a real, repeated failure mode in this repo: a config key that
         never reaches the constructor leaves the model silently at its default (an `n_step`
         key once never reached the cost critics). A run that reports
-        `n_quantiles=64` because the YAML said so is indistinguishable from one that got 64
+        `num_atoms=101` because the YAML said so is indistinguishable from one that got 101
         by default -- unless something checks. Permanent by design; it costs one block of
         output per run and turns a silent misconfiguration into a startup failure.
         """
         critic_type = self.policy_cfg.get("critic_type")
-        cost_critic_type = self.policy_cfg.get("cost_critic_type")
-        if critic_type is None and cost_critic_type is None:
+        if critic_type is None:
             return
 
         def _describe(critics, cfg_key: str, label: str) -> str:
             cfg = self.policy_cfg.get(cfg_key) or {}
             critic = critics[0]
             resolved = []
-            for key in (
-                "num_atoms",
-                "v_min",
-                "v_max",
-                "n_quantiles",
-                "kappa",
-                "nonneg",
-                # `nonneg_fn` was missing from this tuple, so the A0-A3 squash-ablation arms ran
-                # with no assertion that the key reached the constructor -- exactly the silent
-                # default this block exists to catch. `dueling`/`backbone` are here from the
-                # start for the same reason; both critics carry them, so a config asking for
-                # `dueling: true` that built a plain critic raises instead of running.
-                "nonneg_fn",
-                "dueling",
-                "backbone",
-                "tqc_drop",
-            ):
+            for key in ("num_atoms", "v_min", "v_max"):
                 if not hasattr(critic, key):
                     continue
                 actual = getattr(critic, key)
@@ -844,11 +806,6 @@ class OffPolicyRunner:
             lines.append(
                 f"critic_type={critic_type} | " + _describe(self.actor_critic.reward_critics, "critic_kwargs", "reward")
             )
-        if cost_critic_type is not None and getattr(self.actor_critic, "cost_critics", None):
-            lines.append(
-                f"cost_critic_type={cost_critic_type} | "
-                + _describe(self.actor_critic.cost_critics, "cost_critic_kwargs", "cost")
-            )
         if lines:
             print("[INFO] Resolved critic config:\n    " + "\n    ".join(lines))
 
@@ -858,26 +815,6 @@ class OffPolicyRunner:
             return self.actor_critic.sample_random_action(self.env.num_envs)
         # Default: uniform random in [-1, 1]
         return torch.rand(self.env.num_envs, self.env.num_actions, device=self.device) * 2 - 1
-
-    def _behavior_log_prob(self, obs: torch.Tensor, action: torch.Tensor, is_random: bool) -> torch.Tensor | None:
-        """Exact ``log pi_behavior(a|s)`` of the just-taken action, or None when the
-        ``store_behavior_logprob`` flag is off (off-policy mismatch diagnostic).
-
-        Warmup actions are uniform over the per-joint action box [b - c, b + c]
-        (see :meth:`SACActorCritic.sample_random_action`), so their density is the
-        constant ``prod_j 1/(2 c_j)`` — with unscaled actions, -A*log(2). Policy actions
-        are evaluated through :meth:`action_log_prob`, i.e. the same atanh-inversion path
-        any later mismatch measurement uses, so tanh saturation cancels exactly.
-        """
-        if not self.store_behavior_logprob:
-            return None
-        if not is_random:
-            return self.actor_critic.action_log_prob(self._obs_for_policy(obs), action)
-        log_p = -action.shape[-1] * math.log(2.0)
-        actor = getattr(self.actor_critic, "actor", None)
-        if actor is not None and getattr(actor, "scaled_actions", False):
-            log_p += float(actor.neg_log_action_scale)
-        return torch.full((action.shape[0], 1), log_p, device=self.device)
 
     def _privileged_obs(self, source: dict, obs: torch.Tensor) -> torch.Tensor:
         """Critic observation from an extras/infos dict, or ``obs`` itself (same object,
@@ -967,8 +904,6 @@ class OffPolicyRunner:
         next_obs: torch.Tensor,
         critic_obs: torch.Tensor,
         next_critic_obs: torch.Tensor,
-        behavior_log_prob: torch.Tensor | None = None,
-        policy_version: torch.Tensor | None = None,
     ) -> None:
         """Write one transition to the replay buffer.
 
@@ -1000,10 +935,6 @@ class OffPolicyRunner:
             kwargs["cost"] = costs
         if self.is_safe_rl or bootstrap is not None:
             kwargs["bootstrap"] = bootstrap
-        if behavior_log_prob is not None:
-            kwargs["behavior_log_prob"] = behavior_log_prob
-        if policy_version is not None:
-            kwargs["policy_version"] = policy_version
         self.alg.store_transition(obs, action, rewards, done, next_obs, **kwargs)
 
     def _terminal_observations(

@@ -7,7 +7,6 @@ import torch.nn.functional as F
 import torch.optim as optim
 from copy import deepcopy
 
-from safe_rl.models.critic import quantile_huber_loss
 from safe_rl.models.sac_actor_critic import SACActorCritic
 from safe_rl.modules.reward_normalization import RewardNormalization
 from safe_rl.storage.replay_storage import ReplayStorage
@@ -229,14 +228,7 @@ class SAC:
             device=self.device,
             n_step=self.n_step,
             gamma=self.gamma,
-            # None everywhere except FH-DCMPO, where the cost channel is undiscounted. Read via
-            # getattr so no subclass is obliged to define it.
-            cost_gamma=getattr(self, "cost_gamma", None),
-            # Longer window for a TD(lambda) cost target; None everywhere but FH-DCMPO.
-            cost_n_step=getattr(self, "cost_n_step", None),
             hazard_fraction=self.hazard_fraction,
-            # Off-policy mismatch diagnostic (FH-DCMPO `offpolicy_diag`); default off.
-            cost_window_extras=getattr(self, "offpolicy_diag", False),
         )
 
     def store_transition(
@@ -249,8 +241,6 @@ class SAC:
         critic_obs: torch.Tensor | None = None,
         next_critic_obs: torch.Tensor | None = None,
         bootstrap: torch.Tensor | None = None,
-        behavior_log_prob: torch.Tensor | None = None,
-        policy_version: torch.Tensor | None = None,
     ) -> None:
         """Store a transition in the replay buffer.
 
@@ -263,10 +253,6 @@ class SAC:
             critic_obs: Optional critic observations.
             next_critic_obs: Optional next critic observations.
             bootstrap: Optional timeout flag (1 = truncation) for the bootstrap channel.
-            behavior_log_prob: Optional ``log pi_behavior(a|s)`` of the stored action at
-                collection time (off-policy mismatch diagnostic; runner flag
-                ``store_behavior_logprob``).
-            policy_version: Optional collection-time policy stamp (learning iteration).
         """
         if self.storage is None:
             raise RuntimeError("Storage not initialized. Call init_storage() first.")
@@ -277,10 +263,6 @@ class SAC:
             extras["next_critic_observations"] = next_critic_obs
         if bootstrap is not None:
             extras["bootstrap"] = bootstrap.view(-1, 1) if bootstrap.dim() == 1 else bootstrap
-        if behavior_log_prob is not None:
-            extras["behavior_log_prob"] = behavior_log_prob.view(-1, 1)
-        if policy_version is not None:
-            extras["policy_version"] = policy_version.view(-1, 1)
         self.storage.add(obs, action, reward, done, next_obs, **extras)
 
     def update(self, obs_normalizer=None, critic_obs_normalizer=None, reward_normalizer=None) -> dict[str, float]:
@@ -473,19 +455,7 @@ class SAC:
         Returns:
             Critic loss value.
         """
-        if getattr(self.policy, "is_quantile_critic", False):
-            critic_loss = self._update_critic_quantile(
-                obs,
-                critic_obs,
-                actions,
-                rewards,
-                dones,
-                next_obs,
-                next_critic_obs,
-                bootstrap=bootstrap,
-                effective_n_steps=effective_n_steps,
-            )
-        elif self.policy.is_distributional_critic:
+        if self.policy.is_distributional_critic:
             critic_loss = self._update_critic_distributional(
                 obs,
                 critic_obs,
@@ -672,77 +642,6 @@ class SAC:
         critic_loss = critic_loss_1 + critic_loss_2
 
         # Optimize critics
-        self.critic_optimizer.zero_grad()
-        critic_loss.backward()
-        nn.utils.clip_grad_norm_(
-            list(self.policy.critic_1.parameters()) + list(self.policy.critic_2.parameters()),
-            self.max_grad_norm,
-        )
-        self.critic_optimizer.step()
-
-        return critic_loss.item()
-
-    def _update_critic_quantile(
-        self,
-        obs: torch.Tensor,
-        critic_obs: torch.Tensor,
-        actions: torch.Tensor,
-        rewards: torch.Tensor,
-        dones: torch.Tensor,
-        next_obs: torch.Tensor,
-        next_critic_obs: torch.Tensor,
-        bootstrap: torch.Tensor | None = None,
-        effective_n_steps: torch.Tensor | None = None,
-    ) -> float:
-        """Update Q-networks with the quantile Huber loss (QR-DQN).
-
-        Structurally identical to :meth:`_update_critic_distributional` -- same entropy
-        adjustment, same double-Q *distribution* selection, same n-step bootstrap discount --
-        with the categorical projection replaced by the fact that a quantile target needs no
-        projection at all: shifting and scaling the sampled locations IS the Bellman backup.
-        """
-        rewards = rewards.squeeze(-1)
-        bootstrap_mask = self._bootstrap_mask(dones, bootstrap).squeeze(-1)
-        discount = self._bootstrap_discount(effective_n_steps)  # float, or [batch] for n-step
-        if isinstance(discount, torch.Tensor):
-            discount = discount.reshape(-1)
-
-        with torch.no_grad():
-            next_actions, next_log_prob = self._sample_next_actions(next_obs)
-            next_log_prob = next_log_prob.squeeze(-1)
-
-            entropy_adjusted_rewards = rewards - discount * bootstrap_mask * self.alpha.detach() * next_log_prob
-
-            next_obs_norm = self.policy.critic_obs_normalizer(next_critic_obs)
-
-            theta_t1 = self.policy.critic_1_target(next_obs_norm, next_actions)
-            theta_t2 = self.policy.critic_2_target(next_obs_norm, next_actions)
-
-            # Double-Q trick, matching the C51 path: select the whole distribution from the
-            # more pessimistic critic rather than taking a per-quantile min (which would
-            # mix two distributions into one that neither critic represents).
-            q1_val = self.policy.critic_1_target.get_value(theta_t1)
-            q2_val = self.policy.critic_2_target.get_value(theta_t2)
-            use_q1 = (q1_val < q2_val).unsqueeze(-1)
-            min_theta = torch.where(use_q1, theta_t1, theta_t2)
-
-            # Bellman backup on the quantile locations. `discount` is [batch] under n-step,
-            # so unsqueeze to broadcast across the quantile axis.
-            disc = discount.unsqueeze(-1) if isinstance(discount, torch.Tensor) else discount
-            target_theta = entropy_adjusted_rewards.unsqueeze(-1) + disc * bootstrap_mask.unsqueeze(-1) * min_theta
-
-        obs_normalized = self.policy.critic_obs_normalizer(critic_obs)
-        theta_1 = self.policy.critic_1(obs_normalized, actions)
-        theta_2 = self.policy.critic_2(obs_normalized, actions)
-
-        critic_loss_1 = quantile_huber_loss(
-            theta_1, target_theta, self.policy.critic_1.tau_hat, self.policy.critic_1.kappa
-        ).mean()
-        critic_loss_2 = quantile_huber_loss(
-            theta_2, target_theta, self.policy.critic_2.tau_hat, self.policy.critic_2.kappa
-        ).mean()
-        critic_loss = critic_loss_1 + critic_loss_2
-
         self.critic_optimizer.zero_grad()
         critic_loss.backward()
         nn.utils.clip_grad_norm_(

@@ -45,10 +45,7 @@ class ReplayStorage:
         initial_size: int = 0,
         n_step: int = 1,
         gamma: float = 0.99,
-        cost_gamma: float | None = None,
-        cost_n_step: int | None = None,
         hazard_fraction: float = 0.0,
-        cost_window_extras: bool = False,
     ):
         """Initialize the replay buffer.
 
@@ -65,23 +62,11 @@ class ReplayStorage:
                 stride (requires ``max_size`` to be a multiple of ``num_envs``).
             gamma: Discount factor used for n-step reward aggregation (only used
                 when ``n_step > 1``).
-            cost_gamma: Discount for n-step **cost** aggregation. ``None`` (default) reuses
-                ``gamma``, which is every existing algorithm's behaviour. FH-DCMPO passes ``1.0``:
-                the benchmark constrains an undiscounted episodic cost sum, so the n-step cost
-                target must be ``sum_k c_k`` rather than ``sum_k gamma^k c_k``. Without this the
-                critic's target would be discounted no matter what the algorithm's bootstrap
-                discount says -- a second, easily-missed discount.
             hazard_fraction: Target fraction of cost-bearing ("hazard") transitions in
                 a batch drawn with ``sample(..., stratified=True)``. ``0.0`` (default)
                 disables the machinery entirely — no metadata is allocated and every
                 code path is identical to plain uniform replay. Transitions are stored
                 exactly once regardless; the pools are index views over that storage.
-            cost_window_extras: Off-policy mismatch DIAGNOSTIC (default off). When on,
-                :meth:`_gather_cost_window` additionally returns per-step actions,
-                actor observations, slot age, and — if stored — behavior log-probs and
-                policy versions for the TD(lambda) window, so the algorithm can measure
-                how far the current policy has drifted from the one that generated each
-                window. Pure extra gathers; the training fields are untouched.
         """
         self.device = device
         self.num_envs = num_envs
@@ -94,16 +79,11 @@ class ReplayStorage:
         # stays aligned across wrap-around.
         self.n_step = max(1, int(n_step))
         self.gamma = float(gamma)
-        self.cost_gamma = self.gamma if cost_gamma is None else float(cost_gamma)
-        self.cost_n_step = self.n_step if cost_n_step is None else max(1, int(cost_n_step))
-        self.cost_window_extras = bool(cost_window_extras)
-        # Every window the sampler must not run off the end of: the longer of the two.
-        self.window_len = max(self.n_step, self.cost_n_step)
-        if self.window_len > 1:
+        if self.n_step > 1:
             max_size = (max_size // num_envs) * num_envs
-            if max_size < num_envs * self.window_len:
+            if max_size < num_envs * self.n_step:
                 raise ValueError(
-                    f"max_size ({max_size}) too small for window_len={self.window_len} "
+                    f"max_size ({max_size}) too small for n_step={self.n_step} "
                     f"with num_envs={num_envs}; need at least num_envs * n_step transitions."
                 )
 
@@ -476,7 +456,7 @@ class ReplayStorage:
         """Elementwise O(k) test: does the n-step window from row ``start_t`` avoid the
         write head? Same predicate the uniform n-step sampler builds as a full mask."""
         per_env_len = self._max_size // self.num_envs
-        max_offset = self.window_len - 1
+        max_offset = self.n_step - 1
         if self._size >= self._max_size:
             head = (self._ptr // self.num_envs) % per_env_len
             return torch.where(
@@ -561,11 +541,7 @@ class ReplayStorage:
         # cost, or reward and cost critics would learn on mismatched horizons.
         n_step_costs = None
         if all_costs is not None:
-            # `cost_gamma` defaults to `gamma`, so this is bit-identical to the shared-discount
-            # version for every existing algorithm. FH-DCMPO sets it to 1.0 to get the plain
-            # undiscounted window sum, matching the units the cost limit is actually stated in.
-            cost_discounts = discounts if self.cost_gamma == self.gamma else torch.pow(self.cost_gamma, step_offsets)
-            n_step_costs = (all_costs * done_masks.unsqueeze(-1) * cost_discounts.view(1, -1, 1)).sum(dim=1)
+            n_step_costs = (all_costs * done_masks.unsqueeze(-1) * discounts.view(1, -1, 1)).sum(dim=1)
 
         batch: dict[str, torch.Tensor] = {}
         for name, data in self._data.items():
@@ -584,74 +560,7 @@ class ReplayStorage:
 
         batch["effective_n_steps"] = effective_n_steps
 
-        if self.cost_n_step > n and "costs" in self._data:
-            batch.update(self._gather_cost_window(t_idx, e_idx, per_env_len, view2d))
         return batch
-
-    def _gather_cost_window(self, t_idx, e_idx, per_env_len, view2d) -> dict[str, torch.Tensor]:
-        """Per-step data for a TD(lambda) cost target over ``cost_n_step`` steps.
-
-        Returns, for j = 1..L (L = ``cost_n_step``), everything needed to form the j-step
-        UNDISCOUNTED cost return ``G_j = sum_{k<j} c_k + m_j * Z_c(s_{t+j})``:
-
-        * ``cost_window_returns`` [B, L] -- the realized partial sums ``sum_{k<j} c_k``, frozen
-          once the episode ends so later components do not accumulate the next episode's cost;
-        * ``cost_window_next_obs`` [B, L, obs] -- the critic observation at ``t+j``;
-        * ``cost_window_mask`` [B, L] -- 1 while the episode is still running after step j, else 0.
-
-        Note what the mask buys past an episode boundary: ``m_j = 0`` there, so ``G_j`` is the
-        exact realized remaining episodic cost -- a pure Monte-Carlo target, with no bootstrap and
-        no critic error in it at all. For a fixed finite horizon that is the ground truth, which is
-        precisely the spread the bootstrapped target cannot manufacture on its own.
-
-        Undiscounted by construction: FH-DCMPO is the only consumer and its cost channel has
-        ``gamma_c = 1``. ``cost_gamma`` is deliberately not applied here -- a discounted TD(lambda)
-        cost target is not a thing this method wants, and silently honouring it would hide that.
-        """
-        L = self.cost_n_step
-        batch_size = t_idx.numel()
-        offs = torch.arange(L, device=self.device)
-        wt = (t_idx.unsqueeze(-1) + offs) % per_env_len  # [B, L]
-        ee = e_idx.unsqueeze(-1).expand(batch_size, L)
-
-        costs_w = view2d(self._data["costs"])[wt, ee]  # [B, L, C]
-        costs_w = costs_w.sum(dim=-1) if costs_w.dim() == 3 else costs_w  # single-constraint
-        dones_w = view2d(self._data["dones"])[wt, ee].squeeze(-1)  # [B, L]
-
-        # alive_j = 1 while step j is still inside the ORIGINAL episode (done not yet seen).
-        dones_shifted = torch.cat([torch.zeros_like(dones_w[..., :1]), dones_w[..., :-1]], dim=-1)
-        alive = torch.cumprod(1.0 - dones_shifted, dim=-1)  # [B, L]
-        returns = torch.cumsum(costs_w * alive, dim=-1)  # [B, L], frozen after the boundary
-
-        key = "next_critic_observations" if "next_critic_observations" in self._data else "next_observations"
-        next_obs_w = view2d(self._data[key])[wt, ee]  # [B, L, obs]
-
-        # still_j = 1 only if the episode survives step j itself -> bootstrap there, else pure MC.
-        still = torch.cumprod(1.0 - dones_w, dim=-1)  # [B, L]
-
-        out = {
-            "cost_window_returns": returns,
-            "cost_window_next_obs": next_obs_w,
-            "cost_window_mask": still,
-        }
-        if self.cost_window_extras:
-            # Off-policy mismatch diagnostic (flag-gated): per-step behavior actions and the
-            # observations they were taken from, so the consumer can evaluate
-            # log pi_current(a_j | s_j) along the stored window. `alive` marks the steps whose
-            # cost is still inside the return (mismatch past the boundary is irrelevant).
-            out["cost_window_actions"] = view2d(self._data["actions"])[wt, ee]  # [B, L, A]
-            out["cost_window_obs"] = view2d(self._data["observations"])[wt, ee]  # [B, L, obs]
-            out["cost_window_alive"] = alive  # [B, L]
-            # Age of the window START in stored transitions, counted back from the write head
-            # (age 0 = most recently written slot). Ring arithmetic, valid even after wrap.
-            flat = wt[:, 0] * self.num_envs + e_idx
-            head = (self._ptr - 1) % self._max_size
-            out["cost_window_age"] = ((head - flat) % self._max_size).to(torch.float32)  # [B]
-            if "behavior_log_prob" in self._data:
-                out["cost_window_blp"] = view2d(self._data["behavior_log_prob"])[wt, ee].squeeze(-1)  # [B, L]
-            if "policy_version" in self._data:
-                out["cost_window_version"] = view2d(self._data["policy_version"])[wt, ee].squeeze(-1)  # [B, L]
-        return out
 
     # ------------------------------------------------------------------
     # Hazard-stratified sampling

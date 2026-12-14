@@ -34,7 +34,7 @@ Optional extras can be installed instead of `requirements.txt`:
 | `crax` | [CRAX](https://github.com/TTomilin/CRAX) JAX/MJX benchmark, `jax[cuda12]` |
 | `safe-mjx` | safe MuJoCo Playground tasks (`SafeMjx-*`), `jax[cuda12]` |
 | `vision` | torchvision (pretrained image encoders) |
-| `extras` | scipy, scikit-learn (CLF reward shaping, cost recalibration) |
+| `extras` | scipy (CLF reward shaping) |
 | `dev` | pytest, pre-commit |
 | `all` | everything above except `crax` and `safe-mjx` |
 
@@ -183,7 +183,7 @@ safe_rl/
 ├── algorithms/   # optimisation steps: PPO, P3O, CUP, PPOL_PID, FOCOPS, CPO, PCRPO, FPPO, SAC, SafeSAC, ...
 ├── env/          # VecEnv interface, make_env registry, simulator adapters
 │   └── wrappers/ # composable VecEnv wrappers (CLF reward, simplex RTA, ROA observations, ...)
-├── extensions/   # optional add-ons: RND, CBF filter, cost recalibration, finite-horizon cost
+├── extensions/   # optional add-ons: RND, CBF filter, finite-horizon features
 ├── models/       # policies: ActorCritic, ActorCriticCost, SACActorCritic, ActorCriticROA, ...
 ├── modules/      # building blocks: MLP, SimbaV2, memory, normalization
 ├── runners/      # OnPolicyRunner, OffPolicyRunner, algorithm/class registry

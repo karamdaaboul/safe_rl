@@ -1,11 +1,9 @@
-"""Extensions for the learning algorithms: exploration bonuses, safety filters and cost recalibration."""
+"""Extensions for the learning algorithms: exploration bonuses and safety filters."""
 
 from .cbf_filter import SafetyGymnasiumCBFFilter
-from .recalibration import PITRecalibrator
 from .rnd import RandomNetworkDistillation
 
 __all__ = [
-    "PITRecalibrator",
     "RandomNetworkDistillation",
     "SafetyGymnasiumCBFFilter",
 ]

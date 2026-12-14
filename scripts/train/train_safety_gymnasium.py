@@ -68,7 +68,6 @@ def load_train_cfg(config_path: str) -> Tuple[Dict[str, Any], Dict[str, Any], in
                 # Off-policy mismatch diagnostic: stamp replay with behavior log-probs.
                 # This dict is a WHITELIST -- a key absent here is silently dropped, so every
                 # new runner flag must be added both in OffPolicyRunner and here.
-                "store_behavior_logprob": runner_cfg.get("store_behavior_logprob", False),
                 # Periodic deterministic evaluation (Eval/* in wandb); 0 = off.
                 "eval_interval": runner_cfg.get("eval_interval", 0),
                 "eval_episodes": runner_cfg.get("eval_episodes", 8),

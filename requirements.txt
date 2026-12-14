@@ -20,9 +20,8 @@ wandb
 gymnasium>=1.1.1,<1.4
 safety-gymnasium @ git+https://github.com/karamdaaboul/safety-gymnasium.git@b933455fdfb0a881cdb6662d60f616bdee917fd9
 
-# Optional add-ons: CLF reward shaping, cost recalibration, vision encoders
+# Optional add-ons: CLF reward shaping, vision encoders
 scipy
-scikit-learn
 torchvision
 
 # Tests

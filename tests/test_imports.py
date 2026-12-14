@@ -36,7 +36,7 @@ def test_package_layout_mirrors_rsl_rl() -> None:
     extensions = importlib.import_module("safe_rl.extensions")
     assert {"ActorCritic", "ActorCriticCost", "SACActorCritic", "SafeSACActorCritic"} <= set(models.__all__)
     assert {"MLP", "EmpiricalNormalization", "RewardNormalization", "SimbaV2"} <= set(modules.__all__)
-    assert {"RandomNetworkDistillation", "PITRecalibrator", "SafetyGymnasiumCBFFilter"} <= set(extensions.__all__)
+    assert {"RandomNetworkDistillation", "SafetyGymnasiumCBFFilter"} <= set(extensions.__all__)
 
 
 @pytest.mark.parametrize(
@@ -52,7 +52,6 @@ def test_package_layout_mirrors_rsl_rl() -> None:
         ("safe_rl.modules.critic", "safe_rl.models.critic"),
         ("safe_rl.modules.normalizer", "safe_rl.modules.normalization"),
         ("safe_rl.modules.rnd", "safe_rl.extensions.rnd"),
-        ("safe_rl.common.recalibration", "safe_rl.extensions.recalibration"),
         ("safe_rl.common.tail_eval", "safe_rl.utils.tail_eval"),
         ("safe_rl.cbf", "safe_rl.extensions"),
         ("safe_rl.filters", "safe_rl.extensions"),

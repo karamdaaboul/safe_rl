@@ -16,9 +16,8 @@ from safe_rl.utils.tail_eval import episode_cost_stats, format_summary, write_ep
 def obs_shaping_env_kwargs(env_cfg: Dict[str, Any], config_path: str) -> Dict[str, Any]:
     """The subset of ``env: kwargs`` that changes the observation WIDTH, for the evaluation env.
 
-    Same hazard as the risk column, for the same reason: FH-DCMPO's observation carries
-    finite-horizon columns, so the evaluation env must add them or the checkpoint will not match the
-    observation width. ``env: kwargs`` is the training script's generic passthrough
+    A policy trained with finite-horizon observation columns needs the evaluation env to add them, or
+    the checkpoint will not match the observation width. ``env: kwargs`` is the training script's generic passthrough
     (``train_safety_gymnasium.py``, "env kwargs from config"), and evaluation has to honour the
     observation-shaping subset of it -- otherwise a policy trained on ``(s, u)`` is silently
     evaluated on ``s`` alone, which would read as the method not working rather than as a harness bug.
@@ -317,12 +316,11 @@ def main() -> None:
     # buffer at construction -- ~8GB at the default 1M, enough to OOM the box beside a
     # training run. Shrink it; nothing here ever stores a transition.
     # The storage still validates that a whole n-step window fits per env, so size it from the env
-    # count and the longest window (reward n_step, cost_n_step) rather than a fixed 1000.
+    # count and the n-step window rather than a fixed 1000.
     if "runner" in train_cfg:
         window = max(
             int(train_cfg["runner"].get("n_step", 1) or 1),
             int(train_cfg.get("algorithm", {}).get("n_step", 1) or 1),  # storage-native n-step (SAC family)
-            int(train_cfg.get("algorithm", {}).get("cost_n_step", 1) or 1),
         )
         train_cfg["runner"]["max_size"] = max(1000, 2 * window * env.num_envs)
     runner_cls = OffPolicyRunner if alg_name in OFF_POLICY_ALGORITHMS else OnPolicyRunner
