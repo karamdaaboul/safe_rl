@@ -98,3 +98,24 @@ def test_projection_lr_is_configurable():
         cost_critic_kwargs={"hidden_dims": [8]},
     )
     assert CUP(policy, learning_rate=1e-3, projection_lr=2e-4, cost_limits=[25.0]).projection_lr == 2e-4
+
+
+def _cost_critic_mse(alg: CUP) -> float:
+    with torch.no_grad():
+        obs = alg.storage.privileged_observations if alg.storage.privileged_observations is not None else None
+        obs = alg.storage.observations if obs is None else obs
+        pred = alg.policy.evaluate_cost(obs.flatten(0, 1))
+        return float((pred - alg.storage.cost_returns.flatten(0, 1)).pow(2).mean())
+
+
+def test_phase1_trains_the_cost_critic():
+    """The cost critic is the baseline of the cost GAE used by the projection, so Phase 1 must fit it."""
+    alg = _make_cup()
+    before = [p.detach().clone() for p in alg.policy.cost_critic.parameters()]
+    mse_before = _cost_critic_mse(alg)
+    loss_dict = alg._ppo_update()
+    for _ in range(4):
+        alg._ppo_update()
+    assert "cost_value_function" in loss_dict
+    assert any(not torch.equal(b, a) for b, a in zip(before, alg.policy.cost_critic.parameters()))
+    assert _cost_critic_mse(alg) < mse_before

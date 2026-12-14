@@ -206,6 +206,7 @@ class CUP:
 
     def _ppo_update(self):  # ppo update function
         mean_value_loss = 0
+        mean_cost_value_loss = 0
         mean_surrogate_loss = 0
         mean_entropy = 0
         # -- RND loss
@@ -234,9 +235,9 @@ class CUP:
             target_values_batch,
             advantages_batch,
             returns_batch,
-            target_cost_values_batch,  # Not used in Phase 1
-            cost_advantages_batch,  # Not used in Phase 1
-            returns_cost_batch,  # Not used in Phase 1
+            target_cost_values_batch,
+            cost_advantages_batch,  # used by the Phase-2 projection, not here
+            returns_cost_batch,
             old_actions_log_prob_batch,
             old_mu_batch,
             old_sigma_batch,
@@ -276,6 +277,8 @@ class CUP:
                 target_values_batch = target_values_batch.repeat(num_aug, 1)
                 advantages_batch = advantages_batch.repeat(num_aug, 1)
                 returns_batch = returns_batch.repeat(num_aug, 1)
+                target_cost_values_batch = target_cost_values_batch.repeat(num_aug, 1)
+                returns_cost_batch = returns_cost_batch.repeat(num_aug, 1)
 
             # Recompute actions log prob and entropy for current batch of transitions
             # Note: we need to do this because we updated the policy with the new parameters
@@ -284,6 +287,9 @@ class CUP:
             actions_log_prob_batch = self.policy.get_actions_log_prob(actions_batch)
             # -- critic
             value_batch = self.policy.evaluate(critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
+            cost_value_batch = self.policy.evaluate_cost(
+                critic_obs_batch, masks=masks_batch, hidden_states=hid_states_batch[1]
+            )
             # -- entropy
             # we only keep the entropy of the first augmentation (the original one)
             mu_batch = self.policy.action_mean[:original_batch_size]
@@ -346,7 +352,27 @@ class CUP:
             else:
                 value_loss = (returns_batch - value_batch).pow(2).mean()
 
-            loss = surrogate_loss + self.value_loss_coef * value_loss - self.entropy_coef * entropy_batch.mean()
+            # Cost value function loss: the cost critic is the baseline of the cost GAE that the
+            # Phase-2 projection uses, so it is fitted here alongside the reward critic.
+            if getattr(self.policy, "is_distributional_cost_critic", False):
+                cost_losses = self.policy.cost_critic.loss(self.policy._cost_logits, returns_cost_batch).mean(dim=0)
+            elif self.use_clipped_cost_loss:
+                cost_clipped = target_cost_values_batch + (cost_value_batch - target_cost_values_batch).clamp(
+                    -self.clip_param, self.clip_param
+                )
+                cost_losses = torch.max(
+                    (cost_value_batch - returns_cost_batch).pow(2), (cost_clipped - returns_cost_batch).pow(2)
+                ).mean(dim=0)
+            else:
+                cost_losses = (returns_cost_batch - cost_value_batch).pow(2).mean(dim=0)
+            cost_value_loss = cost_losses.sum()
+
+            loss = (
+                surrogate_loss
+                + self.value_loss_coef * value_loss
+                + self.cost_loss_coef * cost_value_loss
+                - self.entropy_coef * entropy_batch.mean()
+            )
 
             # Symmetry loss
             if self.symmetry:
@@ -415,6 +441,7 @@ class CUP:
 
             # Store the losses
             mean_value_loss += value_loss.item()
+            mean_cost_value_loss += cost_value_loss.item()
             mean_surrogate_loss += surrogate_loss.item()
             mean_entropy += entropy_batch.mean().item()
             # -- RND loss
@@ -427,6 +454,7 @@ class CUP:
         # -- For PPO
         num_updates = self.num_learning_epochs * self.num_mini_batches
         mean_value_loss /= num_updates
+        mean_cost_value_loss /= num_updates
         mean_surrogate_loss /= num_updates
         mean_entropy /= num_updates
         # -- For RND
@@ -441,6 +469,7 @@ class CUP:
         # construct the loss dictionary
         loss_dict = {
             "value_function": mean_value_loss,
+            "cost_value_function": mean_cost_value_loss,
             "surrogate": mean_surrogate_loss,
             "entropy": mean_entropy,
         }
@@ -633,7 +662,7 @@ class CUP:
             dict: Dictionary containing all loss values for logging.
         """
         # ========== Phase 1: Reward-focused PPO update ==========
-        # This updates the policy to maximize rewards while training the value function
+        # This updates the policy to maximize rewards while training the value and cost critics
         phase1_losses = self._ppo_update()
 
         # ========== Update Lagrange multipliers ==========

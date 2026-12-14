@@ -230,9 +230,10 @@ class PCRPO:
         std_old = std_old.detach()
         log_std_new = torch.log(std_new + 1e-8)
         log_std_old = torch.log(std_old + 1e-8)
+        # KL(old || new) per action dimension: log(s_new / s_old) + (s_old^2 + (m_old - m_new)^2) / (2 s_new^2) - 1/2
         kl = (
-            log_std_old
-            - log_std_new
+            log_std_new
+            - log_std_old
             + (std_old.pow(2) + (mu_old - mu_new).pow(2)) / (2.0 * std_new.pow(2) + 1e-8)
             - 0.5
         )
