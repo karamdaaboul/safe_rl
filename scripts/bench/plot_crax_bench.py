@@ -186,7 +186,7 @@ def plot_benchmark(tasks, data, labels, reference, theme_name, out_path, style="
     n_groups = -(-len(tasks) // n_cols)
     if paper:
         plt.rcParams.update({"font.family": "serif", "pdf.fonttype": 42})
-        size = (7.0, 2.05 * n_groups + 0.45)
+        size = (7.0, 3.45 * n_groups + 0.45)
         fs = {"title": 8.5, "label": 7.5, "tick": 7, "legend": 7, "note": 7}
         lw, lw_ref, band = 1.0, 0.95, 0.13
     else:
