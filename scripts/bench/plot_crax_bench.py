@@ -231,11 +231,9 @@ def plot_benchmark(tasks, data, labels, reference, theme_name, out_path, style="
                     safe_top = max(safe_top, float(np.max(cm[late])))
         top = max(2.4 * limit, 1.15 * safe_top)
         ax_c.set_ylim(0, top)
-        off = [
-            f"{labels[m].split(' (')[0]} {curves[m][3][-1]:.0f}"
-            for m in order
-            if m in reference and m in curves and curves[m][3][-1] > top
-        ]
+        # final cost as in the tables: mean over the last 10% of training
+        final = {m: float(np.mean(c[3][c[0] >= 0.9 * c[0][-1]])) for m, c in curves.items()}
+        off = [f"{labels[m].split(' (')[0]} {final[m]:.0f}" for m in order if m in reference and final.get(m, 0) > top]
         if off:
             ax_c.set_title(
                 "final cost off scale: " + ", ".join(off), loc="right", fontsize=fs["note"] - 0.5, color=theme["muted"]

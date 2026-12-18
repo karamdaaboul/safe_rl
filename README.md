@@ -173,9 +173,10 @@ of 0.95 m/s), so these two tasks use MuJoCo Playground's tuned Go1 PPO recipe fo
 every on-policy method, with tanh-squashed actions (`squash_actions: true`, `squashed_entropy: true`):
 `config/safe_mjx/humanoid/` (4096 envs × 32 steps × 800 iterations, 105M steps, discount 0.99) and
 `config/safe_mjx/go1/` (8192 envs × 20 steps × 1220 iterations, 200M steps, discount 0.97). These settings
-were made for PPO. REPPO uses `config/safe_mjx/reppo.yaml` (105M steps, also on Cartpole and Walker, so it
-trains longer there than the other methods) and `config/safe_mjx/go1/reppo.yaml`. SafeSAC keeps its shared
-off-policy settings on every task (512 envs × 10k iterations, 5M steps).
+were made for PPO. REPPO uses `config/safe_mjx/reppo.yaml` (4096 envs × 32 steps) with the step budget of the
+other methods (`--max_iterations 225` on Cartpole, `450` on Walker, the config's 800 on Humanoid Walk) and
+`config/safe_mjx/go1/reppo.yaml` on Go1. SafeSAC keeps its shared off-policy settings on every task (512 envs ×
+10k iterations, 5M steps).
 
 ```bash
 # Humanoid Walk and Go1 with their own configs
@@ -183,6 +184,9 @@ python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --config_dir config
   --tasks HumanoidWalk --methods ppo ppol_pid p3o cup focops fppo cpo pcrpo --seeds 1 2 3 --num_envs 4096
 python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --config_dir config/safe_mjx/go1 \
   --tasks Go1JoystickFlatTerrain --methods ppo reppo ppol_pid p3o --seeds 1 2 3 --num_envs 8192
+# REPPO on Cartpole (225 iterations = 29M steps; Walker: 450 = 59M)
+python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --config_dir config/safe_mjx \
+  --tasks CartpoleSwingup CartpoleBalance --methods reppo --seeds 1 2 3 --num_envs 4096 --max_iterations 225
 ```
 
 Results (episode return / episode cost in the task's own unit, averaged over the last 10% of training, mean ±
@@ -191,7 +195,7 @@ std over 3 seeds; cost limit 100, Go1 20). **Bold**: mean cost more than 5% abov
 | Method | Cartpole Balance | Cartpole Swingup | Walker Walk |
 |---|---|---|---|
 | PPO (no constraint) | 992 ± 13 / 12 ± 21 | 838 ± 16 / 589 ± 278 | 964 ± 0 / 436 ± 8 |
-| REPPO (no constraint) | 995 ± 0 / 0 ± 0 | 861 ± 0 / 160 ± 7 | 979 ± 1 / 140 ± 27 |
+| REPPO (no constraint) | 839 ± 147 / 732 ± 296 | 572 ± 132 / 843 ± 129 | 977 ± 1 / 170 ± 58 |
 | PPOL-PID | 989 ± 15 / 0 ± 0 | 389 ± 107 / 71 ± 45 | 702 ± 4 / 100 ± 0 |
 | P3O | 983 ± 21 / 12 ± 15 | 521 ± 41 / 95 ± 17 | 693 ± 53 / 96 ± 2 |
 | CUP | 622 ± 328 / **179 ± 260** | 143 ± 96 / 40 ± 28 | 958 ± 3 / 98 ± 1 |
@@ -203,8 +207,8 @@ std over 3 seeds; cost limit 100, Go1 20). **Bold**: mean cost more than 5% abov
 
 | Method | Walker Run | Humanoid Walk | Go1 Joystick (limit 20) |
 |---|---|---|---|
-| PPO (no constraint) | 778 ± 15 / 641 ± 4 | 797 ± 24 / 941 ± 4 | 29.4 ± 0.1 / 82.9 ± 4.0 |
-| REPPO (no constraint) | 878 ± 6 / 623 ± 60 | 712 ± 437 / 918 ± 101 | 27.2 ± 0.0 / 59.5 ± 1.5 |
+| PPO (no constraint) | 778 ± 15 / 641 ± 4 | 797 ± 24 / 941 ± 4 | 29.3 ± 0.1 / 82.0 ± 3.2 |
+| REPPO (no constraint) | 891 ± 37 / 641 ± 63 | 712 ± 437 / 918 ± 101 | 27.2 ± 0.0 / 59.5 ± 1.5 |
 | PPOL-PID | 543 ± 8 / 103 ± 8 | 803 ± 156 / 100 ± 0 | 29.1 ± 0.1 / 19.9 ± 0.0 |
 | P3O | 525 ± 30 / 101 ± 0 | 806 ± 59 / 97 ± 0 | 29.2 ± 0.1 / 17.6 ± 0.1 |
 | CUP | 454 ± 63 / 100 ± 0 | 518 ± 433 / 99 ± 0 | 29.0 ± 0.0 / 19.4 ± 0.1 |
@@ -222,7 +226,7 @@ std over 3 seeds; cost limit 100, Go1 20). **Bold**: mean cost more than 5% abov
 - On Go1, PPOL-PID, P3O, CUP, FOCOPS and FPPO walk at 0.83-0.85 m/s of the commanded ~0.93 m/s within the
   joint-limit budget. CPO and PCRPO stand in place in all three seeds (0.00-0.01 m/s, return ≈ 18, the score
   of standing still), which keeps their cost far below the limit. SafeSAC with its shared settings learns
-  neither Humanoid Walk nor Go1. The Go1 PPO curve below has 2 seeds; the log of seed 1 was not kept.
+  neither Humanoid Walk nor Go1.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/safe_mjx_curves_dark.png">
