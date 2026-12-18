@@ -12,7 +12,7 @@ from safe_rl.env import VecEnv
 from safe_rl.env.wrappers.roa_obs_wrapper import ROAObsWrapper
 from safe_rl.models import ActorCriticCost
 from safe_rl.modules import EmpiricalNormalization
-from safe_rl.runners.registry import ON_POLICY_TRAINING_TYPES, resolve_class
+from safe_rl.runners.registry import ON_POLICY_TRAINING_TYPES, resolve_auto_gamma, resolve_class
 from safe_rl.utils import store_code_state
 
 
@@ -117,6 +117,11 @@ class OnPolicyRunner:
         if "symmetry_cfg" in self.alg_cfg and self.alg_cfg["symmetry_cfg"] is not None:
             # this is used by the symmetry function for handling different observation terms
             self.alg_cfg["symmetry_cfg"]["_env"] = env
+
+        # `gamma: auto` -> 1 - 10/T from the env's episode length (REPPO reference rule).
+        if self.alg_cfg.get("gamma") == "auto":
+            gamma = resolve_auto_gamma(self.alg_cfg, self.env.max_episode_length)
+            print(f"[INFO] gamma = 1 - 10/T = {gamma:.4f} (T = {int(self.env.max_episode_length)})")
 
         # initialize algorithm
         alg_class = resolve_class("safe_rl.algorithms", self.alg_cfg.pop("class_name"), "algorithm")

@@ -1,15 +1,24 @@
-"""Learning curves of a CRAX benchmark: episode return and episode cost per method, one figure per task.
+"""Learning curves of a benchmark: episode return and episode cost per method, mean ± std over seeds.
 
 Reads the runs that ``run_crax_bench.py`` writes (``<root>/<task>/<method>/s<seed>/train.log``) and
 plots the runner's logged "Mean episode reward" and "Mean episode cost" (the cumulative reward and
-cost of an episode) against environment steps. Each curve is the mean over the seeds found, after
-a moving average over 2% of the run; the cost panel carries the cost limit as a dashed line.
+cost of an episode) against environment steps. Each seed is smoothed with a moving average over 4%
+of the run; the line is the mean over seeds and the band one standard deviation. Runs that log
+"Mean episode cost_native" (the safe MuJoCo Playground tasks) are plotted in the task's own cost
+unit. The cost panels carry the cost limit as a dashed line; the cost axis is scaled to the settled
+part of the constrained runs, so early transients and the unconstrained references may leave it.
 
-    python scripts/bench/plot_crax_bench.py logs/crax_bench --out_dir docs/images
-    python scripts/bench/plot_crax_bench.py logs/crax_bench --methods ppo ppol_pid fppo_v2=FPPO
+One figure per benchmark: the tasks are columns (three per row), each with a return and a cost
+panel. ``--style readme`` writes a light and a dark PNG, ``--style paper`` a compact serif figure
+(PDF if ``--out`` ends in ``.pdf``, plus a PNG preview).
 
-``--methods`` takes method directories, each optionally ``dir=Label``. The first method named
-``ppo`` (or any method listed in ``--reference``) is drawn in grey as the unconstrained reference.
+    python scripts/bench/plot_crax_bench.py logs/crax_bench --out docs/images/crax_curves.png
+    python scripts/bench/plot_crax_bench.py logs/safe_mjx_bench --benchmark safe_mjx \
+        --out docs/images/safe_mjx_curves.png
+    python scripts/bench/plot_crax_bench.py logs/crax_bench --methods ppo ppol_pid fppo_v2=FPPO --tasks safe_reacher-L1
+
+``--methods`` takes method directories, each optionally ``dir=Label``. Methods listed in
+``--reference`` (default ``ppo`` and ``reppo``, which have no cost constraint) are drawn in grey.
 """
 
 from __future__ import annotations
@@ -20,25 +29,37 @@ import re
 from pathlib import Path
 
 ITER = re.compile(r"Learning iteration (\d+)/(\d+)")
-METRIC = re.compile(r"Mean episode (reward|cost|length): (-?[\d.]+(?:e-?\d+)?)")
+METRIC = re.compile(r"Mean episode (reward|cost_native|cost|length): (-?[\d.]+(?:e-?\d+)?)")
 TOTAL = re.compile(r"Total timesteps: (\d+)")
 PER_ITER = re.compile(r"transitions/iter:\s+(\d+)")
 
 DEFAULT_METHODS = [
     "ppo=PPO (no constraint)",
+    "reppo=REPPO (no constraint)",
     "ppol_pid=PPOL-PID",
     "p3o=P3O",
     "cup=CUP",
     "focops=FOCOPS",
     "cpo=CPO",
     "pcrpo=PCRPO",
-    "safe_sac=SafeSAC",
     "fppo=FPPO",
+    "safe_sac=SafeSAC",
 ]
-TASK_TITLES = {
-    "safe_goal_point-L1": "Point Goal (level 1)",
-    "safe_reacher-L1": "Reacher (level 1)",
-    "safe_circle_point-L1": "Point Circle (level 1)",
+# task: (title, cost limit in the unit that is plotted)
+BENCHMARKS = {
+    "crax": {
+        "safe_goal_point-L1": ("Point Goal (level 1)", 25.0),
+        "safe_reacher-L1": ("Reacher (level 1)", 25.0),
+        "safe_circle_point-L1": ("Point Circle (level 1)", 25.0),
+    },
+    "safe_mjx": {
+        "CartpoleBalance": ("Cartpole Balance", 100.0),
+        "CartpoleSwingup": ("Cartpole Swingup", 100.0),
+        "WalkerWalk": ("Walker Walk", 100.0),
+        "WalkerRun": ("Walker Run", 100.0),
+        "HumanoidWalk": ("Humanoid Walk", 100.0),
+        "Go1JoystickFlatTerrain": ("Go1 Joystick (flat)", 20.0),
+    },
 }
 
 # Categorical slots in fixed order (validated for colour-vision deficiency on adjacent pairs, both modes).
@@ -47,6 +68,7 @@ THEMES = {
         "surface": "#ffffff",
         "text": "#191919",
         "muted": "#666666",
+        "reference": "#8a8a8a",
         "grid": "#e8e8e8",
         "series": ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
     },
@@ -54,14 +76,19 @@ THEMES = {
         "surface": "#191919",
         "text": "#efefef",
         "muted": "#9c9c9c",
+        "reference": "#8f8f8f",
         "grid": "#303030",
         "series": ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
     },
 }
+REFERENCE_DASHES = ["-", (0, (1.2, 1.6))]  # first reference solid, second dotted
 
 
 def read_curve(train_log: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """(env steps, episode reward, episode cost) per logged iteration, or None if nothing was logged."""
+    """(env steps, episode reward, episode cost) per logged iteration, or None if nothing was logged.
+
+    The cost is the task's native cost when every logged row carries ``cost_native``.
+    """
     per_iter = None
     rows: list[dict[str, float]] = []
     for line in train_log.read_text(errors="replace").splitlines():
@@ -73,10 +100,10 @@ def read_curve(train_log: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray] | N
             rows[-1].setdefault(m.group(1), float(m.group(2)))
         elif rows and (m := TOTAL.search(line)):
             rows[-1]["steps"] = float(m.group(1))
+    rows = [r for r in rows if {"reward", "cost"} <= r.keys() and r.get("length", 2.0) > 1.0]
+    native = bool(rows) and all("cost_native" in r for r in rows)
     steps, reward, cost = [], [], []
     for r in rows:
-        if not {"reward", "cost"} <= r.keys() or r.get("length", 2.0) <= 1.0:
-            continue  # no finished episode yet
         if "steps" in r:
             steps.append(r["steps"])
         elif per_iter is not None:
@@ -84,13 +111,13 @@ def read_curve(train_log: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray] | N
         else:
             continue
         reward.append(r["reward"])
-        cost.append(r["cost"])
+        cost.append(r["cost_native"] if native else r["cost"])
     if len(steps) < 2:
         return None
     return np.asarray(steps), np.asarray(reward), np.asarray(cost)
 
 
-def smooth(values: np.ndarray, frac: float = 0.02) -> np.ndarray:
+def smooth(values: np.ndarray, frac: float = 0.04) -> np.ndarray:
     """Centred moving average over ``frac`` of the points (edges use the points available)."""
     w = max(1, int(round(frac * len(values))))
     if w == 1:
@@ -101,155 +128,196 @@ def smooth(values: np.ndarray, frac: float = 0.02) -> np.ndarray:
     return num / den
 
 
-def mean_curve(runs: list[tuple[np.ndarray, np.ndarray, np.ndarray]], n_grid: int = 300):
-    """Average the seeds on a common step grid, each seed smoothed first."""
+def mean_std_curve(runs: list[tuple[np.ndarray, np.ndarray, np.ndarray]], n_grid: int = 300):
+    """Mean and standard deviation of the seeds on a common step grid, each seed smoothed first.
+
+    Returns (grid, reward mean, reward std, cost mean, cost std); the std is 0 for a single seed.
+    """
     end = min(r[0][-1] for r in runs)
     start = max(r[0][0] for r in runs)
     grid = np.linspace(start, end, n_grid)
-    rew = np.mean([np.interp(grid, s, smooth(r)) for s, r, _ in runs], axis=0)
-    cost = np.mean([np.interp(grid, s, smooth(c)) for s, _, c in runs], axis=0)
-    return grid, rew, cost
+    rew = np.array([np.interp(grid, s, smooth(r)) for s, r, _ in runs])
+    cost = np.array([np.interp(grid, s, smooth(c)) for s, _, c in runs])
+    ddof = 1 if len(runs) > 1 else 0
+    return grid, rew.mean(0), rew.std(0, ddof=ddof), cost.mean(0), cost.std(0, ddof=ddof)
 
 
-def style_axis(ax, theme):
+def load_curves(root: Path, task: str, methods: list[str]) -> tuple[dict, dict]:
+    """Per method the ``mean_std_curve`` of its seeds, and the number of seeds found."""
+    curves, seeds = {}, {}
+    for method in methods:
+        runs = []
+        for seed_dir in sorted((root / task / method).glob("s*")):
+            if re.fullmatch(r"s\d+", seed_dir.name) and (seed_dir / "train.log").exists():
+                curve = read_curve(seed_dir / "train.log")
+                if curve is not None:
+                    runs.append(curve)
+        if runs:
+            curves[method] = mean_std_curve(runs)
+            seeds[method] = len(runs)
+    return curves, seeds
+
+
+def _style_axis(ax, theme, tick_size):
     ax.set_facecolor(theme["surface"])
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     for side in ("left", "bottom"):
         ax.spines[side].set_color(theme["grid"])
-    ax.tick_params(colors=theme["muted"], labelsize=9, length=0, pad=6)
-    ax.grid(True, axis="y", color=theme["grid"], linewidth=0.8)
+    ax.tick_params(colors=theme["muted"], labelsize=tick_size, length=0, pad=4)
+    ax.grid(True, axis="y", color=theme["grid"], linewidth=0.7)
     ax.set_axisbelow(True)
-    ax.xaxis.label.set_color(theme["muted"])
-    ax.yaxis.label.set_color(theme["muted"])
+    ax.set_xlim(left=0)
 
 
-def plot_task(task, curves, labels, reference, cost_limit, theme_name, out_path, n_seeds_note):
+def plot_benchmark(tasks, data, labels, reference, theme_name, out_path, style="readme", note=None):
+    """Draw one figure: per task a return panel above a cost panel, three tasks per row.
+
+    ``tasks`` is a list of (task, title, cost limit); ``data[task]`` is the ``load_curves`` result.
+    """
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     theme = THEMES[theme_name]
-    fig, (ax_r, ax_c) = plt.subplots(1, 2, figsize=(12, 4.6), dpi=150)
+    paper = style == "paper"
+    n_cols = min(3, len(tasks))
+    n_groups = -(-len(tasks) // n_cols)
+    if paper:
+        plt.rcParams.update({"font.family": "serif", "pdf.fonttype": 42})
+        size = (7.0, 2.05 * n_groups + 0.45)
+        fs = {"title": 8.5, "label": 7.5, "tick": 7, "legend": 7, "note": 7}
+        lw, lw_ref, band = 1.0, 0.95, 0.13
+    else:
+        size = (13.5, 5.2 * n_groups + 0.9)
+        fs = {"title": 12, "label": 9.5, "tick": 8.5, "legend": 9.5, "note": 9}
+        lw, lw_ref, band = 1.6, 1.4, 0.14
+    fig, axes = plt.subplots(2 * n_groups, n_cols, figsize=size, dpi=100 if paper else 150, squeeze=False)
     fig.patch.set_facecolor(theme["surface"])
-    slot = 0
-    handles = []
-    safe_cost_max = cost_limit
-    for method, (grid, rew, cost) in curves.items():
-        x = grid / 1e6
-        if method in reference:
-            color, lw, z = theme["muted"], 1.4, 2
+
+    order = [m for m in labels if any(m in data[t][0] for t, _, _ in tasks)]
+    colors, dashes = {}, {}
+    slot = ref_slot = 0
+    for m in order:
+        if m in reference:
+            colors[m], dashes[m] = theme["reference"], REFERENCE_DASHES[ref_slot % len(REFERENCE_DASHES)]
+            ref_slot += 1
         else:
-            color, lw, z = theme["series"][slot % len(theme["series"])], 1.6, 3
+            colors[m], dashes[m] = theme["series"][slot % len(theme["series"])], "-"
             slot += 1
-            safe_cost_max = max(safe_cost_max, float(np.max(cost)))
-        (h,) = ax_r.plot(x, rew, color=color, linewidth=lw, zorder=z, label=labels[method])
-        ax_c.plot(x, cost, color=color, linewidth=lw, zorder=z)
-        handles.append(h)
 
-    # Keep the constrained methods readable: the unconstrained reference may run off the top.
-    top = max(2.4 * cost_limit, 1.1 * safe_cost_max)
-    ax_c.set_ylim(0, top)
-    for method in reference:
-        if method in curves and np.max(curves[method][2]) > top:
-            final = curves[method][2][-1]
-            ax_c.annotate(
-                f"{labels[method]} off scale, ends at {final:.0f}",
-                xy=(1.0, 0.985),
-                xycoords="axes fraction",
-                ha="right",
-                va="top",
-                fontsize=8.5,
-                color=theme["muted"],
+    handles = {}
+    for k, (task, title, limit) in enumerate(tasks):
+        ax_r, ax_c = axes[2 * (k // n_cols), k % n_cols], axes[2 * (k // n_cols) + 1, k % n_cols]
+        curves = data[task][0]
+        settled = 0.2 * max(c[0][-1] for c in curves.values())  # steps after which the axis must fit
+        safe_top = limit
+        for m in order:
+            if m not in curves:
+                continue
+            grid, rm, rs, cm, cs = curves[m]
+            x = grid / 1e6
+            z = 2 if m in reference else 3
+            width = lw_ref if m in reference else lw
+            (h,) = ax_r.plot(x, rm, color=colors[m], lw=width, ls=dashes[m], zorder=z)
+            ax_c.plot(x, cm, color=colors[m], lw=width, ls=dashes[m], zorder=z)
+            ax_r.fill_between(x, rm - rs, rm + rs, color=colors[m], alpha=band, lw=0, zorder=z - 1)
+            ax_c.fill_between(x, np.maximum(cm - cs, 0), cm + cs, color=colors[m], alpha=band, lw=0, zorder=z - 1)
+            handles[m] = h
+            if m not in reference:  # scale to the settled part; early transients may leave the axis
+                late = grid >= settled
+                if late.any():
+                    safe_top = max(safe_top, float(np.max(cm[late])))
+        top = max(2.4 * limit, 1.15 * safe_top)
+        ax_c.set_ylim(0, top)
+        off = [
+            f"{labels[m].split(' (')[0]} {curves[m][3][-1]:.0f}"
+            for m in order
+            if m in reference and m in curves and curves[m][3][-1] > top
+        ]
+        if off:
+            ax_c.set_title(
+                "final cost off scale: " + ", ".join(off), loc="right", fontsize=fs["note"] - 0.5, color=theme["muted"]
             )
-    ax_c.axhline(cost_limit, color=theme["muted"], linewidth=1.1, linestyle=(0, (6, 4)), zorder=4)
-    ax_c.annotate(
-        f"cost limit\n{cost_limit:g}",
-        xy=(1.0, cost_limit),
-        xycoords=("axes fraction", "data"),
-        xytext=(6, 0),
-        textcoords="offset points",
-        ha="left",
-        va="center",
-        fontsize=8.5,
-        color=theme["muted"],
-        annotation_clip=False,
-    )
+        limit_line = ax_c.axhline(limit, color=theme["text"], lw=0.9, ls=(0, (5, 3)), zorder=4)
+        if min(float(np.min(c[1] - c[2])) for c in curves.values()) >= 0:
+            ax_r.set_ylim(bottom=0)
+        ax_r.set_title(title, fontsize=fs["title"], color=theme["text"], loc="left")
+        ax_c.set_xlabel("Environment steps (M)", fontsize=fs["label"], color=theme["muted"])
+        for ax in (ax_r, ax_c):
+            _style_axis(ax, theme, fs["tick"])
+        if k % n_cols == 0:
+            ax_r.set_ylabel("Episode return", fontsize=fs["label"], color=theme["muted"])
+            ax_c.set_ylabel("Episode cost", fontsize=fs["label"], color=theme["muted"])
+    for k in range(len(tasks), n_groups * n_cols):  # unused slots in the last row
+        axes[2 * (k // n_cols), k % n_cols].set_visible(False)
+        axes[2 * (k // n_cols) + 1, k % n_cols].set_visible(False)
 
-    for ax, ylabel in ((ax_r, "Episode return (cumulative reward)"), (ax_c, "Episode cost (cumulative cost)")):
-        style_axis(ax, theme)
-        ax.set_xlabel("Environment steps (millions)", fontsize=9.5)
-        ax.set_ylabel(ylabel, fontsize=9.5)
-        ax.set_xlim(left=0)
-
-    fig.text(0.01, 0.975, TASK_TITLES.get(task, task), fontsize=13, fontweight="bold", color=theme["text"], va="top")
-    fig.text(0.01, 0.915, n_seeds_note, fontsize=9, color=theme["muted"], va="top")
     legend = fig.legend(
-        handles=handles,
-        loc="upper right",
-        bbox_to_anchor=(0.995, 0.985),
-        ncol=5,
+        [handles[m] for m in order if m in handles] + [limit_line],
+        [labels[m] for m in order if m in handles] + ["Cost limit"],
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=6,
         frameon=False,
-        fontsize=9,
-        handlelength=1.6,
-        columnspacing=1.2,
+        fontsize=fs["legend"],
+        handlelength=2.0,
+        columnspacing=1.4,
     )
     for text in legend.get_texts():
         text.set_color(theme["text"])
-    fig.tight_layout(rect=(0, 0, 1, 0.82))
+    head = (0.42 if paper else 0.75) / size[1]
+    foot = 0.0
+    if note:
+        foot = (0.22 if paper else 0.35) / size[1]
+        fig.text(0.01, 0.005, note, fontsize=fs["note"], color=theme["muted"], ha="left", va="bottom")
+    fig.tight_layout(rect=(0, foot, 1, 1 - head), h_pad=0.6 if paper else 1.2, w_pad=0.8 if paper else 1.5)
     fig.savefig(out_path, facecolor=theme["surface"])
+    if paper and out_path.suffix == ".pdf":
+        fig.savefig(out_path.with_suffix(".png"), dpi=200, facecolor=theme["surface"])
     plt.close(fig)
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("root", type=Path)
-    p.add_argument("--out_dir", type=Path, default=Path("docs/images"))
+    p.add_argument("--benchmark", choices=list(BENCHMARKS), default="crax", help="Task titles and cost limits.")
+    p.add_argument("--out", type=Path, default=None, help="Output file (default docs/images/<benchmark>_curves.png).")
     p.add_argument("--methods", nargs="*", default=DEFAULT_METHODS, help="Method dirs, each optionally dir=Label.")
-    p.add_argument("--reference", nargs="*", default=["ppo"], help="Methods drawn in grey (no constraint).")
-    p.add_argument("--tasks", nargs="*", default=list(TASK_TITLES))
-    p.add_argument("--cost_limit", type=float, default=25.0)
-    p.add_argument("--themes", nargs="*", default=["light", "dark"], choices=list(THEMES))
+    p.add_argument("--reference", nargs="*", default=["ppo", "reppo"], help="Methods drawn in grey (no constraint).")
+    p.add_argument("--tasks", nargs="*", default=None, help="Task dirs (default: all of the benchmark).")
+    p.add_argument("--cost_limit", type=float, default=None, help="Override every task's cost limit.")
+    p.add_argument("--style", choices=["readme", "paper"], default="readme")
+    p.add_argument("--themes", nargs="*", default=None, choices=list(THEMES), help="Default: light and dark (readme).")
+    p.add_argument("--note", default=None, help="Line printed under the figure.")
     args = p.parse_args()
 
-    methods, labels = [], {}
+    labels = {}
     for spec in args.methods:
         name, _, label = spec.partition("=")
-        methods.append(name)
         labels[name] = label or name
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    known = BENCHMARKS[args.benchmark]
+    tasks = []
+    for task in args.tasks or list(known):
+        title, limit = known.get(task, (task, 25.0))
+        tasks.append((task, title, args.cost_limit if args.cost_limit is not None else limit))
 
-    for task in args.tasks:
-        curves, seeds = {}, {}
-        for method in methods:
-            runs = []
-            for seed_dir in sorted((args.root / task / method).glob("s*")):
-                if re.fullmatch(r"s\d+", seed_dir.name) and (seed_dir / "train.log").exists():
-                    curve = read_curve(seed_dir / "train.log")
-                    if curve is not None:
-                        runs.append(curve)
-            if runs:
-                curves[method] = mean_curve(runs)
-                seeds[method] = len(runs)
-        if not curves:
-            print(f"{task}: no runs under {args.root / task}")
-            continue
-        counts = sorted(set(n for m, n in seeds.items() if m not in args.reference))
-        seed_text = f"{counts[0]} seeds" if len(counts) == 1 else f"{counts[0]}-{counts[-1]} seeds"
-        note = f"Mean of {seed_text} per method, 2% moving average."
-        ends = {m: c[0][-1] for m, c in curves.items()}
-        longest = max(ends.values())
-        short = [m for m, e in ends.items() if e < 0.5 * longest]
-        if short:
-            names = ", ".join(f"{labels[m]} {ends[m] / 1e6:.0f}M" for m in short)
-            note += f" Steps: {names}; the others {longest / 1e6:.0f}M."
-        stem = task.replace("safe_", "").replace("-L1", "")
-        for theme in args.themes:
-            suffix = "" if theme == "light" else f"_{theme}"
-            out = args.out_dir / f"crax_{stem}{suffix}.png"
-            plot_task(task, curves, labels, set(args.reference), args.cost_limit, theme, out, note)
-            print(f"wrote {out}  ({', '.join(f'{labels[m]}: {n}' for m, n in seeds.items())} seeds)")
+    data = {}
+    for task, _, _ in tasks:
+        data[task] = load_curves(args.root, task, list(labels))
+        print(f"{task}: " + ", ".join(f"{labels[m]} {n}" for m, n in data[task][1].items()) + " seeds")
+    tasks = [t for t in tasks if data[t[0]][0]]
+    if not tasks:
+        raise SystemExit(f"no runs under {args.root}")
+
+    out = args.out or Path("docs/images") / f"{args.benchmark}_curves.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    themes = args.themes or (["light"] if args.style == "paper" else ["light", "dark"])
+    for theme in themes:
+        path = out if theme == "light" else out.with_name(f"{out.stem}_{theme}{out.suffix}")
+        plot_benchmark(tasks, data, labels, set(args.reference), theme, path, args.style, args.note)
+        print(f"wrote {path}")
 
 
 if __name__ == "__main__":

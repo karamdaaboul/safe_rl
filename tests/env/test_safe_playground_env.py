@@ -168,3 +168,40 @@ def test_cost_rescale_maps_the_task_budget_and_keeps_the_native_cost():
     torch.testing.assert_close(scaled, 0.25 * raw)
     assert "cost_native" not in raw_log
     torch.testing.assert_close(log["cost_native"].cpu(), raw_log["cost"].cpu())
+
+
+@needs_playground
+def test_squash_actions_applies_tanh_instead_of_clipping():
+    from safe_rl.env import make_env
+
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    u = torch.tensor([[-3.0], [0.5], [2.0]], device=device)
+    for squash, expected in ((False, u.clamp(-1.0, 1.0)), (True, torch.tanh(u))):
+        env = make_env("SafeMjx-CartpoleSwingup", num_envs=3, device=device, seed=0, squash_actions=squash)
+        torch.testing.assert_close(env._to_torch(env._actions_to_jax(u)), expected)
+
+
+@needs_playground
+@pytest.mark.slow
+def test_non_finite_physics_state_ends_the_episode():
+    """MJX sometimes returns NaN states; they must stay out of every tensor the learner sees."""
+    from safe_rl.env import make_env
+
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    env = make_env(env_id="SafeMjx-CartpoleSwingup", num_envs=3, device=device, seed=0)
+    env.reset()
+    actions = torch.zeros(3, env.num_actions, device=device)
+    env.step(actions)
+    data = env._state.data
+    env._state = env._state.replace(data=data.replace(qvel=data.qvel.at[1].set(float("nan"))))
+    obs, rewards, dones, extras = env.step(actions)
+
+    assert dones.tolist() == [False, True, False]
+    assert extras["time_outs"].tolist() == [False, False, False]  # a termination: nothing to bootstrap from
+    assert rewards[1] == 0.0 and extras["costs"][1] == 0.0
+    assert env.num_invalid_states == 1
+    obs_next, rewards_next, dones_next, _ = env.step(actions)
+    for x in (obs, rewards, extras["costs"], extras["final_observation"], obs_next, rewards_next):
+        assert torch.isfinite(x).all()
+    assert not dones_next.any()
+    assert env.num_invalid_states == 1

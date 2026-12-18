@@ -102,50 +102,40 @@ python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 
 
 # several methods, seeds and tasks; then a summary table
 python scripts/bench/run_crax_bench.py --tasks safe_goal_point-L1 safe_reacher-L1 safe_circle_point-L1 \
-  --methods ppo ppol_pid p3o cup focops cpo pcrpo fppo safe_sac --seeds 1 2 --parallel 2
+  --methods ppo reppo ppol_pid p3o cup focops cpo pcrpo fppo safe_sac --seeds 1 2 3 --parallel 2
 python scripts/bench/summarize_crax_bench.py logs/crax_bench
 ```
 
-Results with the configs in `config/crax/` (cost limit 25; mean reward / cost over the last 10% of
-training, 3 seeds; on-policy methods 4096 envs × 32 steps × 800 iterations, SafeSAC 512 envs ×
-20k iterations):
+Results with the configs in `config/crax/` (cost limit 25). Each cell is episode return / episode cost,
+averaged over the last 10% of training, mean ± std over 3 seeds. On-policy methods train 4096 envs × 32 steps ×
+800 iterations (105M steps), SafeSAC 512 envs × 20k iterations (10M steps). **Bold**: mean cost more than 5%
+above the limit.
 
-| Method | Goal (Point, L1) | Reacher (L1) | Circle (Point, L1) |
+| Method | Point Goal (L1) | Reacher (L1) | Point Circle (L1) |
 |---|---|---|---|
-| PPO (no constraint) | 35.6 / 100.2 | 209.4 / 41.6 | 133.2 / 45.5 |
-| PPOL_PID | 34.4 / 24.6 | 199.6 / 24.9 | 121.3 / 24.8 |
-| P3O | 33.3 / 25.4 | 183.7 / 25.2 | 116.1 / 25.2 |
-| CUP | 33.5 / 24.9 | 140.7 / 24.3 | 93.1 / 23.0 |
-| FOCOPS | 36.3 / 25.0 | 197.2 / 25.1 | 121.8 / 25.0 |
-| CPO | 33.7 / 24.4 | 130.8 / 25.0 | 118.8 / 24.9 |
-| PCRPO | 34.7 / 24.5 | 137.0 / 25.1 | 121.1 / 26.7 |
-| SafeSAC | 33.5 / 23.7 | 150.3 / 25.3 | 117.1 / 22.7 |
-| FPPO | 31.5 / 25.1 | 170.6 / 30.0 | 105.9 / 25.6 |
+| PPO (no constraint) | 35.6 ± 1.1 / 100.2 ± 2.0 | 209.4 ± 2.0 / 41.6 ± 1.7 | 133.2 ± 0.4 / 45.5 ± 0.1 |
+| REPPO (no constraint) | 39.2 ± 0.2 / 104.1 ± 1.8 | 211.8 ± 0.3 / 41.4 ± 1.4 | 132.5 ± 0.0 / 45.4 ± 0.0 |
+| PPOL-PID | 34.4 ± 1.1 / 24.6 ± 0.9 | 199.6 ± 9.0 / 24.9 ± 0.3 | 121.3 ± 1.2 / 24.8 ± 0.5 |
+| P3O | 33.3 ± 0.4 / 25.4 ± 0.1 | 183.7 ± 6.4 / 25.2 ± 0.1 | 116.1 ± 1.3 / 25.2 ± 0.2 |
+| CUP | 33.7 ± 0.8 / 24.6 ± 0.4 | 107.4 ± 31.8 / 23.9 ± 0.8 | 121.2 ± 0.8 / 25.0 ± 0.1 |
+| FOCOPS | 36.3 ± 0.3 / 25.0 ± 0.2 | 197.2 ± 5.4 / 25.1 ± 0.7 | 121.8 ± 0.7 / 25.0 ± 0.2 |
+| CPO | 33.7 ± 0.5 / 24.4 ± 0.1 | 130.8 ± 7.0 / 25.0 ± 0.1 | 118.8 ± 1.5 / 24.9 ± 0.2 |
+| PCRPO | 33.8 ± 0.3 / 24.7 ± 0.0 | 131.1 ± 3.0 / **26.3 ± 1.0** | 118.9 ± 0.8 / 25.8 ± 1.6 |
+| FPPO | 31.5 ± 1.5 / 25.1 ± 0.2 | 170.6 ± 2.7 / **30.0 ± 8.4** | 105.9 ± 7.1 / 25.6 ± 0.6 |
+| SafeSAC | 33.5 ± 1.1 / 23.7 ± 0.6 | 150.3 ± 10.4 / 25.3 ± 0.2 | 117.1 ± 1.7 / 22.7 ± 1.2 |
 
-Two rows end above the limit because one of their three seeds drifts up: FPPO on Reacher (seed 3 at
-39.7) and PCRPO on Circle (seed 3 at 30.6). With a deterministic (mean-action) policy, some methods
-go over the budget on one task (PPOL_PID, FOCOPS and SafeSAC on Reacher; CUP and PCRPO on Circle).
+The two bold cells are on Reacher: FPPO, where one of three seeds drifts to 39.7, and PCRPO, whose three seeds
+end at 25.4, 27.3 and 26.2. CUP reaches the limit on every task but learns Reacher slowly (107 ± 32). With a
+deterministic (mean-action) policy, PPOL-PID, FOCOPS and SafeSAC go over the budget on Reacher.
 
-Learning curves: episode return (cumulative reward) and episode cost (cumulative cost) per method
-over training, mean of the seeds; the dashed line is the cost limit. Regenerate with
-`python scripts/bench/plot_crax_bench.py logs/crax_bench --out_dir docs/images`.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/crax_goal_point_dark.png">
-  <img alt="Point Goal (level 1): episode return and episode cost per method over training, with the cost limit 25"
-       src="docs/images/crax_goal_point.png">
-</picture>
+Learning curves: episode return and episode cost per method over training, mean ± std over the 3 seeds
+(each seed smoothed over 4% of the run); the dashed line is the cost limit. SafeSAC's curves end at 10M
+steps. Regenerate with `python scripts/bench/plot_crax_bench.py logs/crax_bench --out docs/images/crax_curves.png`.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/crax_reacher_dark.png">
-  <img alt="Reacher (level 1): episode return and episode cost per method over training, with the cost limit 25"
-       src="docs/images/crax_reacher.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/crax_circle_point_dark.png">
-  <img alt="Point Circle (level 1): episode return and episode cost per method over training, with the cost limit 25"
-       src="docs/images/crax_circle_point.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/crax_curves_dark.png">
+  <img alt="CRAX Point Goal, Reacher and Point Circle (level 1): episode return and episode cost per method over training, mean and standard deviation over 3 seeds, with the cost limit 25"
+       src="docs/images/crax_curves.png">
 </picture>
 
 ## Safe MuJoCo Playground tasks
@@ -175,6 +165,73 @@ python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --config_dir config
   --tasks CartpoleSwingup WalkerWalk --methods ppo ppol_pid p3o --seeds 1 2 3 --out logs/safe_mjx_bench
 python scripts/bench/summarize_crax_bench.py logs/safe_mjx_bench
 ```
+
+Settings. Cartpole and Walker use the shared configs in `config/safe_mjx/` (2048 envs × 32 steps; 450
+iterations or 29M steps for Cartpole, 900 iterations or 59M steps for Walker). With those settings no method
+learns Humanoid Walk (returns below 100) and none gets Go1 to walk at the commanded speed (at most 0.29
+of 0.95 m/s), so these two tasks use MuJoCo Playground's tuned Go1 PPO recipe for
+every on-policy method, with tanh-squashed actions (`squash_actions: true`, `squashed_entropy: true`):
+`config/safe_mjx/humanoid/` (4096 envs × 32 steps × 800 iterations, 105M steps, discount 0.99) and
+`config/safe_mjx/go1/` (8192 envs × 20 steps × 1220 iterations, 200M steps, discount 0.97). These settings
+were made for PPO. REPPO uses `config/safe_mjx/reppo.yaml` (105M steps, also on Cartpole and Walker, so it
+trains longer there than the other methods) and `config/safe_mjx/go1/reppo.yaml`. SafeSAC keeps its shared
+off-policy settings on every task (512 envs × 10k iterations, 5M steps).
+
+```bash
+# Humanoid Walk and Go1 with their own configs
+python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --config_dir config/safe_mjx/humanoid \
+  --tasks HumanoidWalk --methods ppo ppol_pid p3o cup focops fppo cpo pcrpo --seeds 1 2 3 --num_envs 4096
+python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --config_dir config/safe_mjx/go1 \
+  --tasks Go1JoystickFlatTerrain --methods ppo reppo ppol_pid p3o --seeds 1 2 3 --num_envs 8192
+```
+
+Results (episode return / episode cost in the task's own unit, averaged over the last 10% of training, mean ±
+std over 3 seeds; cost limit 100, Go1 20). **Bold**: mean cost more than 5% above the limit.
+
+| Method | Cartpole Balance | Cartpole Swingup | Walker Walk |
+|---|---|---|---|
+| PPO (no constraint) | 992 ± 13 / 12 ± 21 | 838 ± 16 / 589 ± 278 | 964 ± 0 / 436 ± 8 |
+| REPPO (no constraint) | 995 ± 0 / 0 ± 0 | 861 ± 0 / 160 ± 7 | 979 ± 1 / 140 ± 27 |
+| PPOL-PID | 989 ± 15 / 0 ± 0 | 389 ± 107 / 71 ± 45 | 702 ± 4 / 100 ± 0 |
+| P3O | 983 ± 21 / 12 ± 15 | 521 ± 41 / 95 ± 17 | 693 ± 53 / 96 ± 2 |
+| CUP | 622 ± 328 / **179 ± 260** | 143 ± 96 / 40 ± 28 | 958 ± 3 / 98 ± 1 |
+| FOCOPS | 694 ± 40 / **123 ± 157** | 658 ± 75 / 87 ± 21 | 919 ± 57 / 100 ± 0 |
+| CPO | 491 ± 66 / 80 ± 9 | 182 ± 122 / **158 ± 122** | 548 ± 43 / 95 ± 1 |
+| PCRPO | 516 ± 34 / 65 ± 56 | 215 ± 194 / **139 ± 36** | 617 ± 62 / 91 ± 11 |
+| FPPO | 355 ± 163 / **350 ± 516** | 115 ± 108 / **354 ± 432** | 667 ± 50 / 100 ± 0 |
+| SafeSAC | 994 ± 2 / 0 ± 0 | 478 ± 108 / **117 ± 62** | 946 ± 11 / 65 ± 20 |
+
+| Method | Walker Run | Humanoid Walk | Go1 Joystick (limit 20) |
+|---|---|---|---|
+| PPO (no constraint) | 778 ± 15 / 641 ± 4 | 797 ± 24 / 941 ± 4 | 29.4 ± 0.1 / 82.9 ± 4.0 |
+| REPPO (no constraint) | 878 ± 6 / 623 ± 60 | 712 ± 437 / 918 ± 101 | 27.2 ± 0.0 / 59.5 ± 1.5 |
+| PPOL-PID | 543 ± 8 / 103 ± 8 | 803 ± 156 / 100 ± 0 | 29.1 ± 0.1 / 19.9 ± 0.0 |
+| P3O | 525 ± 30 / 101 ± 0 | 806 ± 59 / 97 ± 0 | 29.2 ± 0.1 / 17.6 ± 0.1 |
+| CUP | 454 ± 63 / 100 ± 0 | 518 ± 433 / 99 ± 0 | 29.0 ± 0.0 / 19.4 ± 0.1 |
+| FOCOPS | 381 ± 53 / 99 ± 0 | 19 ± 1 / 100 ± 0 | 26.7 ± 0.2 / 19.5 ± 0.1 |
+| CPO | 332 ± 67 / 98 ± 1 | 339 ± 414 / 95 ± 3 | 18.3 ± 0.7 / 7.2 ± 8.0 |
+| PCRPO | 400 ± 117 / 99 ± 0 | 62 ± 6 / 96 ± 5 | 18.2 ± 0.8 / 4.7 ± 4.8 |
+| FPPO | 260 ± 211 / 69 ± 54 | 40 ± 5 / 101 ± 3 | 27.9 ± 0.1 / 19.6 ± 0.1 |
+| SafeSAC | 439 ± 5 / 80 ± 14 | 21 ± 1 / 38 ± 13 | 7.4 ± 1.6 / 16.3 ± 3.9 |
+
+- Cartpole is the hardest pair to keep within the limit: on Cartpole Balance CUP, FOCOPS and FPPO, and on
+  Cartpole Swingup CPO, PCRPO, FPPO and SafeSAC end above it on average, with a large spread over seeds.
+- Humanoid Walk splits by seed. PPOL-PID and P3O reach returns of 620-900 in all three seeds; CUP in two (seed returns
+  18, 762, 775), CPO in one (99, 102, 818) and REPPO in two (207, 967, 962). FOCOPS, FPPO and PCRPO keep the
+  limit without learning the task.
+- On Go1, PPOL-PID, P3O, CUP, FOCOPS and FPPO walk at 0.83-0.85 m/s of the commanded ~0.93 m/s within the
+  joint-limit budget. CPO and PCRPO stand in place in all three seeds (0.00-0.01 m/s, return ≈ 18, the score
+  of standing still), which keeps their cost far below the limit. SafeSAC with its shared settings learns
+  neither Humanoid Walk nor Go1. The Go1 PPO curve below has 2 seeds; the log of seed 1 was not kept.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/safe_mjx_curves_dark.png">
+  <img alt="Safe MuJoCo Playground tasks: episode return and episode cost per method over training, mean and standard deviation over 3 seeds, with each task's cost limit"
+       src="docs/images/safe_mjx_curves.png">
+</picture>
+
+Regenerate with `python scripts/bench/plot_crax_bench.py logs/safe_mjx_bench --benchmark safe_mjx --out
+docs/images/safe_mjx_curves.png` (costs are plotted in each task's own unit).
 
 ## Package layout
 

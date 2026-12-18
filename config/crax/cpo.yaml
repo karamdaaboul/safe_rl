@@ -7,7 +7,7 @@ algorithm:
   value_loss_coef: 1.0
   clip_param: 0.2
   use_clipped_value_loss: true
-  entropy_coef: 0.005
+  entropy_coef: 0.0
   gamma: 0.99
   lam: 0.95
   max_grad_norm: 1.0

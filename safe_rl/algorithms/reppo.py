@@ -403,11 +403,12 @@ class REPPO:
                 final_actor = final_actor.to(self.device)
                 mask = time_outs.bool().view(-1)
                 next_actor_obs[mask] = final_actor[mask]
-                if isinstance(final_obs, dict) and "critic" in final_obs:
-                    final_critic = final_obs["critic"].to(self.device)
-                    next_priv_obs[mask] = final_critic[mask]
-                else:
-                    next_priv_obs[mask] = final_actor[mask]
+                # The critic's own final observation, when it sees more than the actor: either in the
+                # same dict or next to it (the mjlab, Playground and SafeMjx adapters).
+                final_critic = final_obs.get("critic") if isinstance(final_obs, dict) else None
+                if final_critic is None:
+                    final_critic = infos.get("final_critic_observation")
+                next_priv_obs[mask] = final_actor[mask] if final_critic is None else final_critic.to(self.device)[mask]
             elif final_obs is None and time_outs.any() and not self._final_obs_warned:
                 print(
                     "[REPPO] WARNING: env truncated some episodes but did not provide "

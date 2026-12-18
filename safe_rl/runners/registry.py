@@ -35,6 +35,21 @@ SAFE_ALGORITHMS = frozenset(
 )
 
 
+def resolve_auto_gamma(alg_cfg: dict, max_episode_length: int) -> float | None:
+    """Replace ``gamma: auto`` in ``alg_cfg`` by the rule ``gamma = 1 - 10 / T`` of the REPPO reference.
+
+    ``T`` is the env's ``max_episode_length`` (1000 steps -> 0.99, 200 -> 0.95). Returns the derived value,
+    or ``None`` when ``gamma`` is not ``auto``.
+    """
+    if alg_cfg.get("gamma") != "auto":
+        return None
+    horizon = int(max_episode_length)
+    if horizon <= 10:
+        raise ValueError(f"gamma: auto needs an episode length above 10 steps, got {horizon}")
+    alg_cfg["gamma"] = 1.0 - 10.0 / horizon
+    return alg_cfg["gamma"]
+
+
 def resolve_class(module_name: str, class_name: str, kind: str) -> type:
     """Resolve a configured class name without evaluating Python expressions."""
     module = importlib.import_module(module_name)

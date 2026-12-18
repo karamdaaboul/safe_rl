@@ -1,0 +1,73 @@
+# Unconstrained REPPO on SafeMjx-Go1JoystickFlatTerrain: config/safe_mjx/reppo.yaml with the Go1 budget and
+# discount of go1/ppo.yaml (8192 envs x 20 steps x 1220 iterations ~ 200M steps, discount 0.97).
+#   python scripts/train/train_safety_gymnasium.py --env_id SafeMjx-Go1JoystickFlatTerrain \
+#       --num_envs 8192 --device cuda:0 --config config/safe_mjx/go1/reppo.yaml
+runner_class_name: OnPolicyRunner
+seed: 1
+algorithm:
+  alpha_lr: 0.0003
+  aux_loss_mult: 1.0
+  betas: [0.9, 0.999]
+  class_name: REPPO
+  desired_kl: 0.1
+  dual_optim_mode: actor
+  gamma: 0.97
+  init_alpha_kl: 0.01
+  init_alpha_temp: 0.01
+  kl_clip_mode: clipped
+  lam: 0.95
+  learning_rate: 0.0003
+  max_grad_norm: 0.5
+  num_learning_epochs: 4
+  num_mini_batches: 64
+  optimizer_class: adam
+  reward_norm_g_max: 10.0
+  reward_normalization: true
+  reward_scale: 1.0
+  target_entropy: -0.5
+  weight_decay: 0.0
+policy:
+  actor_kwargs:
+    activation: swish
+    hidden_dims: [512, 512]
+    init_noise_std: 1.0
+    log_std_max: 2.0
+    log_std_min: -10.0
+    log_std_squash: clamp
+    network_type: mlp
+    norm_type: rmsnorm
+    use_layer_norm: true
+  actor_obs_normalization: true
+  actor_type: stochastic
+  class_name: REPPOActorCritic
+  critic_kwargs:
+    activation: swish
+    encoder_layers: 2
+    head_layers: 2
+    hidden_dim: 512
+    norm: rmsnorm
+    num_atoms: 151
+    pred_layers: 2
+    prior_scale: 40.9
+    v_max: 15.0
+    v_min: -15.0
+  critic_obs_normalization: true
+  critic_type: reference
+  min_std: 0.0
+  squash: tanh
+runner:
+  checkpoint: -1
+  empirical_normalization: false
+  eval_interval: 0
+  experiment_name: safe_mjx_go1_reppo
+  load_run: -1
+  logger: wandb
+  max_iterations: 1220
+  num_steps_per_env: 20
+  resume_path: null
+  run_name: ''
+  save_interval: 100
+  wandb_project: safe_rl_safe_mjx
+env:
+  kwargs:
+    cost_rescale_to: 25.0

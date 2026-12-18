@@ -6,7 +6,7 @@ on the GPU; observations, rewards and costs cross into torch through dlpack.
 
 Same contract as :class:`~safe_rl.env.crax_vec_env.CraxVecEnv`:
 
-- Actions are clipped to ``[-1, 1]``.
+- Actions are clipped to ``[-1, 1]``, or passed through ``tanh`` with ``squash_actions=True``.
 - ``extras["costs"]`` is the per-step cost; ``cost_limits`` are undiscounted per-episode sums.
 - ``extras["time_outs"]`` marks time-limit ends; ``extras["final_observation"]`` is every env's
   observation before auto-reset, so off-policy runners bootstrap time-outs from the real last state.
@@ -16,6 +16,8 @@ Same contract as :class:`~safe_rl.env.crax_vec_env.CraxVecEnv`:
   rescaled unit; ``extras["log"]["cost_native"]`` keeps the episode cost in the task's own unit.
 - ``episode_length_buf`` writes reach the simulator's step counter, so training scripts can start
   envs at random points of their first episode (``supports_random_episode_start``).
+- A non-finite physics state ends that env's episode (zero reward and cost, not a time-out);
+  ``num_invalid_states`` counts them.
 - Tasks with a privileged critic observation (Go1: ``privileged_state``) put it in
   ``extras["observations"]["critic"]``.
 
@@ -75,6 +77,7 @@ class SafePlaygroundVecEnv(VecEnv):
         cost_limits: list[float] | None = None,
         env_config: dict[str, Any] | None = None,
         cost_rescale_to: float | None = None,
+        squash_actions: bool = False,
         **kwargs: Any,
     ) -> None:
         unsupported = {k: v for k, v in kwargs.items() if k in _SG_FEATURE_SWITCHES and v not in (None, False, 0)}
@@ -107,6 +110,7 @@ class SafePlaygroundVecEnv(VecEnv):
         self.default_cost_limit = TASKS[task].cost_limit
         self.cost_scale = 1.0 if cost_rescale_to is None else float(cost_rescale_to) / self.default_cost_limit
         self.max_episode_length = int(episode_length or config.episode_length)
+        self.squash_actions = bool(squash_actions)
 
         self._inner_env = brax_training.EpisodeWrapper(
             brax_training.VmapWrapper(base), self.max_episode_length, action_repeat=1
@@ -136,6 +140,7 @@ class SafePlaygroundVecEnv(VecEnv):
         self._state = None
         self._last_obs: torch.Tensor | None = None
         self._last_observations: dict = {}
+        self.num_invalid_states = 0  # env steps ended because the physics went non-finite
 
         self._episode_length_buf = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self._episode_reward = torch.zeros(self.num_envs, device=self.device)
@@ -170,7 +175,35 @@ class SafePlaygroundVecEnv(VecEnv):
     def _reset_batch(self, key):
         keys = self._jax.random.split(key, self.num_envs)
         state = self._inner_env.reset(keys)
-        return state.replace(info={**state.info, "first_state": state.data, "first_obs": state.obs})
+        invalid = self._jnp.zeros_like(state.reward)
+        info = {**state.info, "first_state": state.data, "first_obs": state.obs, "invalid_state": invalid}
+        return state.replace(info=info)
+
+    def _end_invalid_episodes(self, state):
+        """End the episode of every env whose physics went non-finite (MJX does this now and then on the Humanoid).
+
+        Such a step is a termination with zero reward and cost, so no NaN reaches the networks or their statistics.
+        """
+        jax, jnp = self._jax, self._jnp
+
+        def non_finite(x):
+            return ~jnp.isfinite(x).reshape(self.num_envs, -1).all(axis=1)
+
+        bad = non_finite(state.reward) | non_finite(state.info["cost"])
+        for x in (state.data.qpos, state.data.qvel, *jax.tree_util.tree_leaves(state.obs)):
+            bad = bad | non_finite(x)
+
+        def clean(x):
+            if not jnp.issubdtype(x.dtype, jnp.floating):
+                return x
+            return jnp.where(bad.reshape([-1] + [1] * (x.ndim - 1)), jnp.zeros_like(x), x)
+
+        info = dict(state.info)
+        for key in ("cost", "truncation"):
+            info[key] = clean(info[key])
+        info["invalid_state"] = bad.astype(info["invalid_state"].dtype)
+        done = jnp.where(bad, jnp.ones_like(state.done), state.done)
+        return state.replace(reward=clean(state.reward), obs=jax.tree.map(clean, state.obs), done=done, info=info)
 
     def _auto_reset_step(self, state, action):
         """Playground's ``BraxAutoResetWrapper.step``, also returning the pre-reset observation."""
@@ -178,7 +211,7 @@ class SafePlaygroundVecEnv(VecEnv):
         info = dict(state.info)
         info["steps"] = jnp.where(state.done, jnp.zeros_like(info["steps"]), info["steps"])
         state = state.replace(info=info, done=jnp.zeros_like(state.done))
-        state = self._inner_env.step(state, action)
+        state = self._end_invalid_episodes(self._inner_env.step(state, action))
         final_obs = state.obs
 
         def where_done(x, y):
@@ -194,7 +227,8 @@ class SafePlaygroundVecEnv(VecEnv):
     # ------------------------------------------------------------------ helpers
 
     def _actions_to_jax(self, actions: torch.Tensor):
-        actions = actions.detach().to(self.device, torch.float32).clamp(-1.0, 1.0).contiguous()
+        actions = actions.detach().to(self.device, torch.float32)
+        actions = (torch.tanh(actions) if self.squash_actions else actions.clamp(-1.0, 1.0)).contiguous()
         if self.device.type == "cuda":
             torch.cuda.current_stream(self.device).synchronize()
         # A copy, not the dlpack view: the jitted step runs ~100x slower on the zero-copy view (CRAX).
@@ -252,6 +286,12 @@ class SafePlaygroundVecEnv(VecEnv):
         costs = self._to_torch(state.info["cost"]).view(-1) * self.cost_scale
         dones = self._to_torch(state.done).view(-1) > 0.5
         time_outs = self._to_torch(state.info["truncation"]).view(-1) > 0.5
+
+        invalid = int(self._to_torch(state.info["invalid_state"]).sum())
+        if invalid:
+            if not self.num_invalid_states:
+                print(f"[SafePlaygroundVecEnv] non-finite physics state in {invalid} env(s); their episodes end here")
+            self.num_invalid_states += invalid
 
         self._episode_length_buf += 1
         self._episode_reward += rewards

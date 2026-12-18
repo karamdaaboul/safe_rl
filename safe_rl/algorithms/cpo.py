@@ -24,6 +24,7 @@ class CPO:
     Trust-region update on the actor with a per-iteration constraint: picks the most-violated
     constraint, computes the Lagrangian step direction via CG + case analysis, then backtracks
     until reward improves, KL <= target_kl, and cost does not regress past the violation budget.
+    ``entropy_coef`` adds an entropy bonus to the reward objective (0: the original CPO).
     Value and cost-value critics are updated with standard PPO-style clipped value loss.
     """
 
@@ -235,7 +236,11 @@ class CPO:
         self._make_distribution(obs_batch)
         logp = self.policy.get_actions_log_prob(actions_batch)
         ratio = torch.exp(logp - old_logp.squeeze(-1))
-        return -(ratio * reward_adv).mean()
+        loss = -(ratio * reward_adv).mean()
+        if self.entropy_coef != 0.0:
+            # Part of the reward objective only: the cost surrogate and the KL trust region are unchanged.
+            loss = loss - self.entropy_coef * self.policy.entropy.mean()
+        return loss
 
     def _loss_pi_cost(
         self,

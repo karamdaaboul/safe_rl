@@ -1,0 +1,78 @@
+# FPPO on SafeMjx-Go1JoystickFlatTerrain (joint-limit cost, limit 20 per 20 s episode, trained rescaled to 25).
+# MuJoCo Playground's tuned Go1 PPO settings (brax_ppo_config("Go1JoystickFlatTerrain")) mapped onto our runner:
+# 8192 envs x 20 steps = 163,840 transitions per iteration, 1220 iterations ~ 200M steps, discount 0.97, 32
+# mini-batches x 4 epochs, fixed learning rate 3e-4, clip 0.3, swish 512-256-128 networks, log-parametrised noise.
+# squash_actions passes tanh(a) to the robot and squashed_entropy uses the tanh-corrected entropy: without them
+# the entropy bonus pushes the unbounded noise up and the robot does not learn to walk.
+#   python scripts/train/train_safety_gymnasium.py --env_id SafeMjx-Go1JoystickFlatTerrain \
+#       --num_envs 8192 --device cuda:0 --config config/safe_mjx/go1/fppo.yaml --cost_limits 25
+runner_class_name: OnPolicyRunner
+seed: 1
+algorithm:
+  class_name: FPPO
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 0.5
+  clip_param: 0.3
+  use_clipped_value_loss: false
+  entropy_coef: 0.01
+  gamma: 0.97
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 4
+  num_mini_batches: 32
+  desired_kl: null
+  schedule: fixed
+  cost_loss_coef: 1.0
+  use_clipped_cost_loss: false
+  delta_kl: 0.01
+  predictor_desired_kl: 0.01
+  predictor_kl_hard_limit: 0.05
+  step_size: 1.0
+  backtrack_coeff: 0.5
+  max_backtracks: 10
+  projection_eps: 1.0e-08
+  corrector_budget_horizon: episode_length
+  corrector_kl_limit: 0.02
+  corrector_metric: fisher
+  corrector_moves_std: false
+  corrector_line_search: feasibility_first
+  corrector_integral_gain: 0.1
+  corrector_integral_error_clip: 5.0
+  corrector_integral_max: 12.5
+  adaptive_constraint_curriculum: false
+  rnd_cfg: null
+  symmetry_cfg: null
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: swish
+    init_noise_std: 1.0
+    noise_std_type: log
+  critic_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: swish
+  cost_critic_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: swish
+  squashed_entropy: true
+runner:
+  num_steps_per_env: 20
+  max_iterations: 1220
+  empirical_normalization: true
+  save_interval: 100
+  cost_signal: rollout_rate
+  experiment_name: safe_mjx_go1_fppo
+  run_name: ''
+  logger: wandb
+  wandb_project: safe_rl_safe_mjx
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+env:
+  kwargs:
+    cost_rescale_to: 25.0
+    squash_actions: true

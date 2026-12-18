@@ -1,0 +1,86 @@
+# Unconstrained REPPO on CRAX, with the settings of the REPPO reference implementation.
+#   python scripts/train/train_safety_gymnasium.py --env_id Crax-safe_goal_point-L1 \
+#       --num_envs 4096 --device cuda:0 --config config/crax/reppo.yaml
+# 4096 envs x 32 steps = 131k transitions per iteration (the reference's 1024 x 128); 800 iterations
+# ~ 105M env steps, the budget of the other config/crax/ methods.
+#
+# Reference critic, per-state clipped KL gate, duals on the actor's Adam, tanh-squashed actor with
+# state-dependent sigma, and two task-dependent settings:
+#   gamma: auto = the reference rule gamma = 1 - 10/T, with T the env's max_episode_length
+#     (Goal, Circle: T = 1000 -> 0.99; Reacher: T = 200 -> 0.95). The runner prints the value.
+#   reward_normalization: on. Reacher earns ~1 per step, so its discounted return (~20 at
+#     gamma 0.95) leaves the critic support [-15, 15]. The running normalizer keeps every task's
+#     return near O(1), inside the support, with one config.
+algorithm:
+  class_name: REPPO
+  gamma: auto
+  lam: 0.95
+  desired_kl: 0.1
+  kl_clip_mode: clipped
+  init_alpha_temp: 0.01
+  init_alpha_kl: 0.01
+  target_entropy: -0.5
+  dual_optim_mode: actor
+  optimizer_class: adam
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  learning_rate: 0.0003
+  alpha_lr: 0.0003
+  max_grad_norm: 0.5
+  aux_loss_mult: 1.0
+  reward_scale: 1.0
+  reward_normalization: true
+  reward_norm_g_max: 10.0
+  num_learning_epochs: 4
+  num_mini_batches: 64
+
+policy:
+  class_name: REPPOActorCritic
+  actor_type: stochastic
+  critic_type: reference
+  actor_obs_normalization: true
+  critic_obs_normalization: true
+  min_std: 0.0
+  squash: tanh
+  actor_kwargs:
+    network_type: mlp
+    hidden_dims: [512, 512]
+    activation: swish
+    use_layer_norm: true
+    norm_type: rmsnorm
+    log_std_squash: clamp
+    log_std_min: -10.0
+    log_std_max: 2.0
+    init_noise_std: 1.0
+  critic_kwargs:
+    num_atoms: 151
+    v_min: -15.0
+    v_max: 15.0
+    hidden_dim: 512
+    encoder_layers: 2
+    head_layers: 2
+    pred_layers: 2
+    activation: swish
+    norm: rmsnorm
+    prior_scale: 40.9
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800
+  # REPPOActorCritic normalizes its own inputs (actor/critic_obs_normalization above).
+  empirical_normalization: false
+  save_interval: 100
+  # Periodic eval is off; the bench evaluates the final checkpoint.
+  eval_interval: 0
+  experiment_name: crax_reppo
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_crax
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1

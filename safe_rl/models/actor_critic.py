@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import torch
 import torch.nn as nn
 from copy import deepcopy
@@ -23,6 +24,7 @@ class ActorCritic(nn.Module):
         critic_obs_normalization: bool = False,
         actor_kwargs: dict[str, Any] | None = None,
         critic_kwargs: dict[str, Any] | None = None,
+        squashed_entropy: bool = False,
         **kwargs: dict[str, Any],
     ) -> None:
         """Initialize Actor-Critic.
@@ -38,6 +40,9 @@ class ActorCritic(nn.Module):
             critic_obs_normalization: Whether to normalize critic observations.
             actor_kwargs: Actor-specific parameters.
             critic_kwargs: Critic-specific parameters.
+            squashed_entropy: Report the entropy of ``tanh(u)`` instead of the Gaussian sample ``u``. Use it when
+                the environment applies the tanh (``squash_actions``): log-prob ratios and KLs are the same for
+                ``u`` and ``tanh(u)``, only the entropy differs, and it stays bounded as the noise grows.
         """
         if kwargs:
             print(
@@ -53,6 +58,7 @@ class ActorCritic(nn.Module):
         self.actor_type = actor_type
         self.critic_type = critic_type
         self.num_critics = num_critics
+        self.squashed_entropy = squashed_entropy
 
         # ==================== Actor ====================
         if actor_type == "deterministic":
@@ -137,7 +143,12 @@ class ActorCritic(nn.Module):
     def entropy(self) -> torch.Tensor:
         if self.is_deterministic_actor:
             raise RuntimeError("entropy not available for deterministic actor")
-        return self.distribution.entropy().sum(dim=-1)
+        entropy = self.distribution.entropy()
+        if self.squashed_entropy:
+            # One-sample estimate of E[log |d tanh(u) / du|], as in brax's NormalTanhDistribution.
+            u = self.distribution.rsample()
+            entropy = entropy + 2.0 * (math.log(2.0) - u - nn.functional.softplus(-2.0 * u))
+        return entropy.sum(dim=-1)
 
     @property
     def logits(self) -> torch.Tensor:

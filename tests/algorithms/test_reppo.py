@@ -108,6 +108,31 @@ def test_privileged_critic_obs_is_separate_from_actor_obs():
     assert q.shape == (4, 1)
 
 
+@pytest.mark.parametrize("layout", ["separate_key", "dict"])
+def test_truncation_bootstraps_from_the_critics_own_final_observation(layout):
+    """With a wider critic input, a time-out must use the final critic observation, not the actor's."""
+    critic_dim = OBS_DIM + 3
+    policy = _make_policy(num_critic_obs=critic_dim)
+    alg = REPPO(policy, num_learning_epochs=1, num_mini_batches=1, device="cpu")
+    alg.init_storage("rl", N_ENVS, 1, [OBS_DIM], [critic_dim], [ACT_DIM])
+    alg.act(torch.randn(N_ENVS, OBS_DIM), torch.randn(N_ENVS, critic_dim))
+    final_actor, final_critic = torch.randn(N_ENVS, OBS_DIM), torch.randn(N_ENVS, critic_dim)
+    time_outs = torch.tensor([1.0, 0.0, 0.0, 1.0])
+    infos = {"time_outs": time_outs}
+    if layout == "dict":
+        infos["final_observation"] = {"actor": final_actor, "critic": final_critic}
+    else:
+        infos.update(final_observation=final_actor, final_critic_observation=final_critic)
+    next_obs, next_critic = torch.randn(N_ENVS, OBS_DIM), torch.randn(N_ENVS, critic_dim)
+    alg.process_env_step(torch.randn(N_ENVS), time_outs.clone(), infos, next_obs=next_obs, next_critic_obs=next_critic)
+
+    ended = time_outs.bool().view(-1, 1)
+    torch.testing.assert_close(
+        alg.storage.next_privileged_observations[0], torch.where(ended, final_critic, next_critic)
+    )
+    torch.testing.assert_close(alg.storage.next_observations[0], torch.where(ended, final_actor, next_obs))
+
+
 def test_min_std_floor_and_state_dependent_sigma():
     torch.manual_seed(0)
     policy = _make_policy(

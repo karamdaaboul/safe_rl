@@ -1,0 +1,69 @@
+# PPOL-PID on SafeMjx-HumanoidWalk (joint-range cost, limit 100 per episode, trained rescaled to 25).
+# The Go1 settings of config/safe_mjx/go1/ (Playground's tuned PPO recipe, tanh-squashed actions) with the
+# shared HumanoidWalk budget: 4096 envs x 32 steps x 800 iterations ~ 105M steps, discount 0.99. The shared
+# settings of config/safe_mjx/ppol_pid.yaml do not learn this task (episode return below 100 for every method).
+#   python scripts/train/train_safety_gymnasium.py --env_id SafeMjx-HumanoidWalk \
+#       --num_envs 4096 --device cuda:0 --config config/safe_mjx/humanoid/ppol_pid.yaml --cost_limits 25
+runner_class_name: OnPolicyRunner
+seed: 1
+algorithm:
+  class_name: PPOL_PID
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 0.5
+  clip_param: 0.3
+  use_clipped_value_loss: false
+  desired_kl: null
+  entropy_coef: 0.01
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 4
+  num_mini_batches: 32
+  schedule: fixed
+  lagrangian_pid: [0.1, 0.01, 0.01]
+  lambda_init: [0.001]
+  lambda_max: 100.0
+  pid_i_max: 25.0
+  pid_delta_p_ema_alpha: 0.95
+  pid_delta_d_ema_alpha: 0.95
+  pid_d_delay: 10
+  sum_norm: true
+  diff_norm: false
+  cost_loss_coef: 1.0
+  use_clipped_cost_loss: false
+  rnd_cfg: null
+  symmetry_cfg: null
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: swish
+    init_noise_std: 1.0
+    noise_std_type: log
+  critic_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: swish
+  cost_critic_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: swish
+  squashed_entropy: true
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800
+  empirical_normalization: true
+  save_interval: 100
+  cost_signal: rollout_rate
+  experiment_name: safe_mjx_humanoid_ppol_pid
+  run_name: ''
+  logger: wandb
+  wandb_project: safe_rl_safe_mjx
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+env:
+  kwargs:
+    cost_rescale_to: 25.0
+    squash_actions: true
