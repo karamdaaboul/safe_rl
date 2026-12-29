@@ -29,7 +29,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -46,6 +46,7 @@ class Job:
     out: Path
     proc: subprocess.Popen | None = None
     stage: str = "pending"
+    evals_left: list[str] = field(default_factory=list)
 
     @property
     def name(self) -> str:
@@ -96,7 +97,12 @@ def last_checkpoint(run_root: Path) -> Path | None:
     return ckpts[-1] if ckpts else None
 
 
-def eval_cmd(job: Job, ckpt: Path, args: argparse.Namespace) -> list[str]:
+def eval_log_name(policy: str) -> str:
+    """``eval.log`` for the deterministic policy (the historical name), ``eval_<policy>.log`` otherwise."""
+    return "eval.log" if policy == "deterministic" else f"eval_{policy}.log"
+
+
+def eval_cmd(job: Job, ckpt: Path, args: argparse.Namespace, policy: str = "deterministic") -> list[str]:
     cmd = [
         args.python,
         "scripts/eval/eval_safety_gymnasium.py",
@@ -113,8 +119,14 @@ def eval_cmd(job: Job, ckpt: Path, args: argparse.Namespace) -> list[str]:
         "--checkpoint",
         str(ckpt),
         "--policy",
-        "deterministic",
+        policy,
     ]
+    if policy != "deterministic":
+        # Per-episode costs for the tail statistics; the deterministic pass keeps its historical
+        # command unless asked for more than one policy.
+        cmd += ["--eval_csv", str(job.out / f"eval_{policy}.csv")]
+    elif len(args.eval_policies) > 1:
+        cmd += ["--eval_csv", str(job.out / "eval_deterministic.csv")]
     if takes_budget(job, args):
         cmd += ["--cost_limits", str(args.cost_limit)]
     return cmd
@@ -137,13 +149,24 @@ def parse_training_tail(log: Path) -> dict:
     return out
 
 
-def parse_eval(log: Path) -> dict:
+def parse_eval(log: Path, prefix: str = "") -> dict:
     text = log.read_text(errors="replace")
     reward = re.search(r"Mean reward:\s*" + _FLOAT, text)
     cost = re.search(r"Mean cost:\s*" + _FLOAT, text)
     if not (reward and cost):
         raise ValueError(f"no evaluation summary in {log}")
-    return {"reward": float(reward.group(1)), "cost": float(cost.group(1))}
+    out = {f"{prefix}reward": float(reward.group(1)), f"{prefix}cost": float(cost.group(1))}
+    # Tail statistics (safe_rl.utils.tail_eval.format_summary), when the evaluator printed them.
+    for key, pat in (
+        ("cost_p90", r"p90 " + _FLOAT),
+        ("cost_cvar_0.9", r"CVaR0\.9 " + _FLOAT),
+        ("budget_exceedance_rate", r"over-budget " + _FLOAT + "%"),
+    ):
+        hit = re.search(pat, text)
+        if hit:
+            value = float(hit.group(1))
+            out[f"{prefix}{key}"] = value / 100.0 if key == "budget_exceedance_rate" else value
+    return out
 
 
 def start(job: Job, cmd: list[str], log_name: str, env: dict) -> None:
@@ -170,6 +193,16 @@ def main() -> None:
     p.add_argument("--max_iterations", type=int, default=None, help="Override the configs' max_iterations.")
     p.add_argument("--cost_limit", type=float, default=25.0)
     p.add_argument("--eval_episodes", type=int, default=128)
+    p.add_argument(
+        "--eval_policies",
+        nargs="+",
+        default=["deterministic"],
+        choices=["deterministic", "stochastic"],
+        help=(
+            "Policies to evaluate the final checkpoint with, each on a fresh env (never the training env). "
+            "Deterministic results keep the plain keys in result.json; stochastic ones get a 'stoch_' prefix."
+        ),
+    )
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--config_dir", default="config/crax")
     p.add_argument("--out", default="logs/crax_bench")
@@ -195,7 +228,9 @@ def main() -> None:
             print("  " + " ".join(train_cmd(job, args)))
         return
 
-    env = dict(os.environ, MUJOCO_GL="egl", XLA_PYTHON_CLIENT_PREALLOCATE="false", WANDB_MODE=args.wandb_mode)
+    # MUJOCO_GL from the caller wins (clusters without EGL set it to "disable"); egl otherwise.
+    mujoco_gl = os.environ.get("MUJOCO_GL", "egl")
+    env = dict(os.environ, MUJOCO_GL=mujoco_gl, XLA_PYTHON_CLIENT_PREALLOCATE="false", WANDB_MODE=args.wandb_mode)
     pending, running = list(jobs), []
     while pending or running:
         while pending and len(running) < args.parallel:
@@ -224,17 +259,23 @@ def main() -> None:
                     print(f"[crax-bench] {job.name}: no checkpoint", flush=True)
                     running.remove(job)
                     continue
-                start(job, eval_cmd(job, ckpt, args), "eval.log", env)
-                job.stage = "eval"
                 job.ckpt = ckpt
+                job.evals_left = list(args.eval_policies)
+            if job.evals_left:
+                policy = job.evals_left.pop(0)
+                start(job, eval_cmd(job, job.ckpt, args, policy), eval_log_name(policy), env)
+                job.stage = f"eval_{policy}"
                 continue
             result = {"task": job.task, "method": job.method, "seed": job.seed, "checkpoint": str(job.ckpt)}
-            result.update(parse_eval(job.out / "eval.log"))
+            for policy in args.eval_policies:
+                prefix = "" if policy == "deterministic" else "stoch_"
+                result.update(parse_eval(job.out / eval_log_name(policy), prefix=prefix))
             result.update(parse_training_tail(job.out / "train.log"))
             (job.out / "result.json").write_text(json.dumps(result, indent=2))
+            prefix = "" if "reward" in result else "stoch_"
             print(
                 f"[crax-bench] {time.strftime('%H:%M:%S')} done  {job.name}: "
-                f"reward {result['reward']:.1f} cost {result['cost']:.1f}",
+                f"reward {result[prefix + 'reward']:.1f} cost {result[prefix + 'cost']:.1f}",
                 flush=True,
             )
             running.remove(job)

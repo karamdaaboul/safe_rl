@@ -1,19 +1,23 @@
 from __future__ import annotations
 
+import json
+import numpy as np
 import os
 import statistics
 import time
 import torch
 from collections import deque
+from typing import Callable
 
 import safe_rl
 from safe_rl.algorithms import PPOL_PID, REPPO
 from safe_rl.env import VecEnv
 from safe_rl.env.wrappers.roa_obs_wrapper import ROAObsWrapper
-from safe_rl.models import ActorCriticCost
+from safe_rl.models import ActorCriticCost, SafeREPPOActorCritic
 from safe_rl.modules import EmpiricalNormalization
 from safe_rl.runners.registry import ON_POLICY_TRAINING_TYPES, resolve_auto_gamma, resolve_class
 from safe_rl.utils import store_code_state
+from safe_rl.utils.tail_eval import episode_cost_stats, format_summary
 
 
 class OnPolicyRunner:
@@ -84,6 +88,9 @@ class OnPolicyRunner:
                         "pass --cost_limits argument to the training script."
                     )
             self.policy_cfg["num_costs"] = len(self.alg_cfg["cost_limits"])
+            # Safe-REPPO scales costs by (1 - gamma) * T / d, so it needs the episode length T.
+            if self.alg_cfg["class_name"] in ("SafeREPPO", "SafeREPPOBudget"):
+                self.alg_cfg.setdefault("max_episode_length", int(self.env.max_episode_length))
 
         policy_class = resolve_class("safe_rl.models", policy_class_name, "policy")
         if getattr(policy_class, "requires_roa_obs", False):
@@ -91,11 +98,11 @@ class OnPolicyRunner:
 
         # Safe RL needs a cost critic; plain ActorCritic is reward-only and would fail later with
         # an obscure AttributeError deep in the algorithm's update. Fail here, naming the fix.
-        if is_saferl_alg and not issubclass(policy_class, ActorCriticCost):
+        if is_saferl_alg and not issubclass(policy_class, (ActorCriticCost, SafeREPPOActorCritic)):
             raise ValueError(
-                f"Safe RL algorithm {self.alg_cfg['class_name']} requires a policy with a cost critic, "
-                f"but 'policy.class_name' is {policy_class_name!r}, which has none. "
-                "Set 'policy.class_name: ActorCriticCost' in the config."
+                f"Safe RL algorithm {self.alg_cfg['class_name']} requires a policy with a cost critic, but"
+                f" 'policy.class_name' is {policy_class_name!r}, which has none. Set 'policy.class_name:"
+                " ActorCriticCost' (SafeREPPOActorCritic for the Safe-REPPO family) in the config."
             )
 
         policy = policy_class(num_obs, num_privileged_obs, self.env.num_actions, **self.policy_cfg).to(self.device)
@@ -139,6 +146,11 @@ class OnPolicyRunner:
         # store training configuration
         self.num_steps_per_env = self.cfg["num_steps_per_env"]
         self.save_interval = self.cfg["save_interval"]
+        # Extra checkpoints after these iteration indices (index k = k + 1 completed updates), on top of
+        # save_interval; empty by default. One JSON line of scalars per iteration in log_dir/metrics.jsonl
+        # when metrics_jsonl is set (machine-readable next to the logger's own files).
+        self._extra_save_iterations = {int(i) for i in (self.cfg.get("extra_save_iterations") or [])}
+        self._metrics_jsonl = bool(self.cfg.get("metrics_jsonl", False))
         # Log the x-axis in ENV STEPS instead of iterations (see log()). Off by
         # default so existing runs/dashboards are untouched; enabled in the
         # ManiSkill comparison configs so our curves align with the reference's.
@@ -149,9 +161,14 @@ class OnPolicyRunner:
         # "rollout_rate": this rollout's mean per-step cost x the episode length T, the current
         # policy's episodic cost when episode starts are spread out (random initial episode lengths)
         # and episodes run to the time limit.
+        # "rollout_episodes": mean cost of every episode that finished during this rollout, for tasks
+        # whose episodes end early (a goal) and are short against the rollout, where rollout_rate
+        # would count a lump once per T steps and the last 100 episodes are a noisy sample.
         self.cost_signal = self.cfg.get("cost_signal", "episodes")
-        if self.cost_signal not in ("episodes", "rollout_rate"):
-            raise ValueError(f"cost_signal must be 'episodes' or 'rollout_rate', got {self.cost_signal!r}")
+        if self.cost_signal not in ("episodes", "rollout_rate", "rollout_episodes"):
+            raise ValueError(
+                f"cost_signal must be 'episodes', 'rollout_rate' or 'rollout_episodes', got {self.cost_signal!r}"
+            )
         # Optional periodic deterministic/stochastic evaluation (off unless eval_interval > 0).
         self._eval_interval = int(self.cfg.get("eval_interval", 0))
         self._eval_episodes = int(self.cfg.get("eval_episodes", 100))
@@ -308,6 +325,7 @@ class OnPolicyRunner:
         for it in range(start_iter, tot_iter):
             start = time.time()
             rollout_cost_sum = None  # per-constraint cost summed over this rollout (cost_signal)
+            rollout_episode_costs: list = []  # costs of the episodes finished in this rollout
             roa_adaptation = self._roa_interval > 0 and it % self._roa_interval == 0
             if self._roa_interval > 0:
                 self.alg.policy.use_history_latent = roa_adaptation
@@ -329,7 +347,10 @@ class OnPolicyRunner:
                         # Support both "cost" (singular) and "costs" (plural) keys
                         costs = infos.get("costs", infos.get("cost", torch.zeros_like(rewards)))
                         costs = costs.to(self.device)
-                        step_cost = costs.reshape(self.env.num_envs, -1).sum(dim=0)
+                        # An env that charges extra cost to shape the cost critic (SafePlaygroundVecEnv's
+                        # early_end_cost) publishes the step costs without it; the PID's rate is measured on those.
+                        rate_costs = infos.get("plain_costs", costs).to(self.device)
+                        step_cost = rate_costs.reshape(self.env.num_envs, -1).sum(dim=0)
                         rollout_cost_sum = step_cost if rollout_cost_sum is None else rollout_cost_sum + step_cost
                     # No pseudo-terminal channel on-policy: fail rather than silently drop it.
                     if "pseudo_terminated" in infos and not self._pseudo_terminal_warned:
@@ -354,7 +375,12 @@ class OnPolicyRunner:
                         infos = self._add_timeout_values(infos)
 
                     # process the step
-                    if is_saferl:
+                    if is_saferl and isinstance(self.alg, REPPO):
+                        # Safe-REPPO bootstraps its cost critic with the reward target's a' ~ pi(s').
+                        self.alg.process_env_step(
+                            rewards, costs, dones, infos, next_obs=obs, next_critic_obs=privileged_obs
+                        )
+                    elif is_saferl:
                         self.alg.process_env_step(rewards, costs, dones, infos)
                     elif isinstance(self.alg, REPPO):
                         self.alg.process_env_step(rewards, dones, infos, next_obs=obs, next_critic_obs=privileged_obs)
@@ -405,6 +431,8 @@ class OnPolicyRunner:
                                 cost_tensor = cur_cost_sum[new_ids].cpu().numpy()
                                 if cost_tensor.ndim == 1:
                                     cost_tensor = cost_tensor[:, None]
+                                if self.cost_signal == "rollout_episodes":
+                                    rollout_episode_costs.append(cost_tensor)
 
                                 # Log each constraint separately
                                 for cost_idx in range(num_costs):
@@ -439,6 +467,9 @@ class OnPolicyRunner:
                 if self.cost_signal == "rollout_rate" and rollout_cost_sum is not None:
                     per_step = rollout_cost_sum / float(self.num_steps_per_env * self.env.num_envs)
                     current_costs = (per_step * float(self.env.max_episode_length)).tolist()
+                elif self.cost_signal == "rollout_episodes":
+                    if rollout_episode_costs:
+                        current_costs = np.concatenate(rollout_episode_costs, axis=0).mean(axis=0).tolist()
                 elif "costbuffers" in locals() and all(len(buf) > 0 for buf in costbuffers):
                     current_costs = [statistics.mean(buf) for buf in costbuffers]
                 loss_dict = self.alg.update(current_costs=current_costs, iteration=it)
@@ -458,7 +489,7 @@ class OnPolicyRunner:
                     if _fresh is not None:
                         obs, privileged_obs = _fresh
                 # Save model
-                if it % self.save_interval == 0:
+                if it % self.save_interval == 0 or it in self._extra_save_iterations:
                     self.save(os.path.join(self.log_dir, f"model_{it}.pt"))
 
             # Clear episode infos
@@ -489,6 +520,9 @@ class OnPolicyRunner:
         Enabled by `eval_interval > 0` in the runner config; a no-op otherwise, so
         existing configs are unaffected.
         """
+        if self.training_type == "saferl":
+            self._periodic_cost_eval(it)
+            return None
         policy = self.alg.policy
         was_training = policy.training
         policy.eval()
@@ -570,6 +604,79 @@ class OnPolicyRunner:
         # observation back instead.
         return self._fetch_normalized_observations()
 
+    @torch.inference_mode()
+    def _periodic_cost_eval(self, it: int) -> None:
+        """Episodic return and cost under the deterministic and the stochastic policy.
+
+        Runs only on the env's dedicated ``eval_env``, never on the training env: without one the
+        pass is skipped with a warning. Every eval env contributes its first full episode, so short
+        episodes are not over-represented, and the tail statistics of ``safe_rl.utils.tail_eval``
+        are logged per constraint. The global torch RNG state is restored afterwards, so the
+        training trajectory does not depend on ``eval_interval``.
+        """
+        eval_env = getattr(self.env, "eval_env", None)
+        if eval_env is None:
+            if not getattr(self, "_warned_no_eval_env", False):
+                print("[eval] skipped: the env has no separate eval_env, and safe RL never evaluates on training envs")
+                self._warned_no_eval_env = True
+            return
+        policy = self.alg.policy
+        was_training = policy.training
+        policy.eval()
+        normalize = self.obs_normalizer.normalize if self.empirical_normalization else (lambda x: x)
+        limits = self.alg_cfg["cost_limits"]
+        means: dict[str, list[float]] = {}
+        try:
+            with torch.random.fork_rng(devices=[self.device] if "cuda" in str(self.device) else []):
+                for mode, suffix in (("ode", "_ode_100"), ("sde", "")):
+                    if mode not in self._eval_modes:
+                        continue
+                    rewards, costs, lengths = self._first_episodes(
+                        eval_env, policy, normalize, mode == "ode", len(limits)
+                    )
+                    self.writer.add_scalar(f"eval/episode_return{suffix}", rewards.mean().item(), it)
+                    self.writer.add_scalar(f"eval/episode_length{suffix}", lengths.mean().item(), it)
+                    means[mode] = costs.mean(dim=0).tolist()
+                    for i, limit in enumerate(limits):
+                        stats = episode_cost_stats(costs[:, i].tolist(), float(limit), rewards.tolist())
+                        for key in ("cost_mean", "cost_p90", "cost_cvar_0.9", "budget_exceedance_rate"):
+                            self.writer.add_scalar(f"eval/{key}_{i}{suffix}", stats[key], it)
+                        name = "deterministic" if mode == "ode" else "stochastic"
+                        print(f"  [eval {name} c{i}] len {lengths.mean().item():.0f} {format_summary(stats)}")
+            if len(means) == 2:
+                for i, (dep, train) in enumerate(zip(means["ode"], means["sde"])):
+                    self.writer.add_scalar(f"eval/cost_gap_deterministic_minus_stochastic_{i}", dep - train, it)
+        except Exception as exc:  # noqa: BLE001 — eval must never kill a training run
+            print(f"[eval][FAIL] skipped ({type(exc).__name__}: {exc})")
+        finally:
+            if was_training:
+                policy.train()
+
+    def _first_episodes(
+        self, eval_env: VecEnv, policy: torch.nn.Module, normalize: Callable, deterministic: bool, num_costs: int
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return [N], cost [N, m] and length [N] of each eval env's first episode after a reset."""
+        obs, _ = eval_env.reset()
+        n = eval_env.num_envs
+        rewards = torch.zeros(n, device=self.device)
+        costs = torch.zeros(n, num_costs, device=self.device)
+        lengths = torch.zeros(n, device=self.device)
+        alive = torch.ones(n, device=self.device)
+        for _ in range(int(eval_env.max_episode_length)):
+            obs = normalize(obs.to(self.device))
+            action = policy.act_inference(obs) if deterministic else policy.act(obs)
+            obs, rew, dones, infos = eval_env.step(action)
+            rewards = rewards + alive * rew.to(self.device).view(-1)
+            costs = costs + alive.unsqueeze(-1) * infos["costs"].to(self.device).float().reshape(n, -1)
+            lengths = lengths + alive
+            ended = dones.to(self.device).view(-1) > 0
+            if infos.get("time_outs") is not None:
+                ended = ended | (infos["time_outs"].to(self.device).view(-1) > 0)
+            alive = alive * (~ended).float()
+            if not alive.any():
+                break
+        return rewards, costs, lengths
+
     def _fetch_normalized_observations(self) -> tuple[torch.Tensor, torch.Tensor]:
         """Current observations, normalized as the rollout loop normalizes every step."""
         obs, extras = self.env.get_observations()
@@ -580,6 +687,39 @@ class OnPolicyRunner:
             extras["observations"][self.privileged_obs_type].to(self.device)
         )
         return obs, privileged_obs
+
+    def _write_metrics_line(self, locs: dict, iteration_time: float) -> None:
+        """Append this iteration's scalars to ``log_dir/metrics.jsonl`` (read-only bookkeeping)."""
+
+        def num(x):
+            if isinstance(x, torch.Tensor):
+                x = x.detach().float().mean().item()
+            try:
+                return float(x)
+            except (TypeError, ValueError):
+                return None
+
+        row = {
+            "iteration": int(locs["it"]),
+            "completed_updates": int(locs["it"]) + 1,
+            "env_steps": int(self.tot_timesteps),
+            "collection_time": float(locs["collection_time"]),
+            "learn_time": float(locs["learn_time"]),
+            "iteration_time": float(iteration_time),
+            "wall_time": float(self.tot_time),
+        }
+        row.update({f"loss/{k}": num(v) for k, v in locs["loss_dict"].items()})
+        if len(locs.get("rewbuffer", [])) > 0:
+            row["train/mean_episode_reward"] = float(statistics.mean(locs["rewbuffer"]))
+        for i, buf in enumerate(locs.get("costbuffers", []) or []):
+            if len(buf) > 0:
+                row[f"train/mean_episode_cost_{i}"] = float(statistics.mean(buf))
+        if locs.get("rollout_cost_sum") is not None:
+            row["train/rollout_cost_sum"] = [float(v) for v in torch.as_tensor(locs["rollout_cost_sum"]).flatten()]
+        std = self.alg.policy.action_std.detach()
+        row["policy/action_std_per_dim"] = [float(v) for v in std.reshape(-1, std.shape[-1]).mean(dim=0)]
+        with open(os.path.join(self.log_dir, "metrics.jsonl"), "a") as f:
+            f.write(json.dumps(row) + "\n")
 
     def log(self, locs: dict, width: int = 80, pad: int = 35):
         # Compute the collection size
@@ -595,6 +735,8 @@ class OnPolicyRunner:
         # is env steps: 393216, 786432, ...). Without this, our 381-iteration run
         # collapses into the first few pixels of theirs on a shared chart — the two
         # axes differ by num_envs*num_steps_per_env = 131072x.
+        if self._metrics_jsonl:
+            self._write_metrics_line(locs, iteration_time)
         locs["it"] = self.tot_timesteps if self._log_env_steps else locs["it"]
 
         # -- Episode info

@@ -30,11 +30,14 @@ class RewardNormalization(nn.Module):
         self.g_max = g_max
         self.epsilon = epsilon
 
-    def forward(self, rewards: torch.Tensor) -> torch.Tensor:
+    def denominator(self) -> torch.Tensor:
+        """The current divisor ``max(σ_G + ε, G_r_max / g_max)`` (the normaliser's scale)."""
         var_denominator = self.G_rms._std.squeeze() + self.epsilon
         min_required_denominator = self.G_r_max / self.g_max
-        denominator = torch.maximum(var_denominator, min_required_denominator)
-        return rewards / denominator
+        return torch.maximum(var_denominator, min_required_denominator)
+
+    def forward(self, rewards: torch.Tensor) -> torch.Tensor:
+        return rewards / self.denominator()
 
     def update(self, rewards: torch.Tensor, dones: torch.Tensor) -> None:
         """Advance the running return estimate with one step of data.

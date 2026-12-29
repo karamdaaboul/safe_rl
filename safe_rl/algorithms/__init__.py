@@ -13,6 +13,8 @@ from .ppo import PPO
 from .ppol_pid import PPOL_PID
 from .reppo import REPPO
 from .sac import SAC
+from .safe_reppo import SafeREPPO
+from .safe_reppo_budget import SafeREPPOBudget
 from .safe_sac import SafeSAC
 
 __all__ = [
@@ -29,5 +31,7 @@ __all__ = [
     "PPOL_PID",
     "REPPO",
     "SAC",
+    "SafeREPPO",
+    "SafeREPPOBudget",
     "SafeSAC",
 ]

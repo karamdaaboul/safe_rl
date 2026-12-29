@@ -22,14 +22,31 @@ def test_update_accepts_runner_keywords(name):
     signature.bind(object(), current_costs=[1.0], iteration=0)
 
 
-@pytest.mark.parametrize("name", SAFE_ON_POLICY)
-def test_algorithm_exposes_what_the_runner_checkpoints(name):
-    """``OnPolicyRunner.save`` reads ``alg.optimizer.state_dict()`` (PCRPO once had none)."""
+def _small_safe_policy_and_kwargs(name):
+    """Every saferl algorithm takes ActorCriticCost, except the Safe-REPPO family (action-value cost critics)."""
+    if name in ("SafeREPPO", "SafeREPPOBudget"):
+        from safe_rl.models import SafeREPPOActorCritic
+
+        critic = {"num_atoms": 11, "v_min": -1.0, "v_max": 1.0, "hidden_dim": 8}
+        policy = SafeREPPOActorCritic(
+            4, 4, 2, num_costs=1, squash="tanh", actor_kwargs={"hidden_dims": [8]}, critic_kwargs=critic
+        )
+        kwargs = {"max_episode_length": 100}
+        if name == "SafeREPPOBudget":
+            kwargs["constraint_mode"] = "lagrangian"  # the class prices the budget with the multiplier: required
+        return policy, kwargs
     from safe_rl.models import ActorCriticCost
 
     small = {"hidden_dims": [8]}
     policy = ActorCriticCost(4, 4, 2, num_costs=1, actor_kwargs=small, critic_kwargs=small, cost_critic_kwargs=small)
-    alg = getattr(algorithms, name)(policy, cost_limits=[25.0])
+    return policy, {}
+
+
+@pytest.mark.parametrize("name", SAFE_ON_POLICY)
+def test_algorithm_exposes_what_the_runner_checkpoints(name):
+    """``OnPolicyRunner.save`` reads ``alg.optimizer.state_dict()`` (PCRPO once had none)."""
+    policy, kwargs = _small_safe_policy_and_kwargs(name)
+    alg = getattr(algorithms, name)(policy, cost_limits=[25.0], **kwargs)
     assert isinstance(alg.optimizer.state_dict(), dict)
 
 

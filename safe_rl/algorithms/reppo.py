@@ -58,11 +58,14 @@ class REPPO:
         init_alpha_temp: float = 0.1,
         init_alpha_kl: float = 0.1,
         kl_clip_mode: str = "full",
+        kl_estimator: str = "mc",
         dual_optim_mode: str = "separate",
         force_last_step_truncated: bool = False,
         critic_loss_denominator: str = "mask",
+        critic_mask_truncated: bool = True,
         aux_loss_mult: float = 0.0,
         aux_reward_pred: bool = False,
+        aux_loss_norm: str = "none",
         reward_scale: float = 1.0,
         reward_normalization: bool = False,
         reward_norm_g_max: float = 10.0,
@@ -155,6 +158,12 @@ class REPPO:
         if kl_clip_mode not in ("full", "clipped"):
             raise ValueError(f"kl_clip_mode must be 'full' or 'clipped'; got {kl_clip_mode!r}")
         self.kl_clip_mode = kl_clip_mode
+        # KL(old || new) for the tanh-squashed policy. "mc": the reference's 16-sample estimate. "analytic": the
+        # closed form on the base Gaussians, which is the EXACT KL of the squashed policies too (KL is invariant
+        # under the invertible map b + c * tanh), without the sampling noise that gates states at random.
+        if kl_estimator not in ("mc", "analytic"):
+            raise ValueError(f"kl_estimator must be 'mc' or 'analytic'; got {kl_estimator!r}")
+        self.kl_estimator = kl_estimator
         # Reference compute_gve does `truncated[-1] = 1.0` IN PLACE, and the same
         # tensor is what the critic update reads. So the last rollout step both
         # bootstraps 1-step (no lambda blend, no termination mask) and is dropped
@@ -167,6 +176,10 @@ class REPPO:
         if critic_loss_denominator not in ("mask", "batch"):
             raise ValueError(f"critic_loss_denominator must be 'mask' or 'batch'; got {critic_loss_denominator!r}")
         self.critic_loss_denominator = critic_loss_denominator
+        # The authors drop truncated steps from the critic loss, except with ``partial_reset`` (their
+        # ManiSkill setting, where a success ends the episode and is reported as a truncation): there
+        # every step counts. False reproduces that case.
+        self.critic_mask_truncated = bool(critic_mask_truncated)
         # Self-predictive aux loss weight (reference: aux_loss_mult * MSE between
         # critic features of (s,a) and sg[features of (s',a')]).
         self.aux_loss_mult = float(aux_loss_mult)
@@ -179,6 +192,16 @@ class REPPO:
         # was originally written against has the embedding term only, so enabling it
         # unconditionally would change every existing REPPO config.
         self.aux_reward_pred = bool(aux_reward_pred)
+        # "rms": compare prediction and target features after dividing each sample by its
+        # RMS over feature dims (a scale-free, cosine-like self-predictive loss, as in SPR).
+        # The encoder output is unnormalised, so under Adam with no weight decay its scale
+        # random-walks upward (|W|^2 of the last encoder layer grows ~linearly in steps);
+        # the raw MSE grows with it and ends up dominating the critic gradient (CRAX Circle:
+        # aux grad ~40 vs value grad ~0.1 at iteration 800). "none" = reference MSE.
+        if aux_loss_norm not in ("none", "rms"):
+            raise ValueError(f"aux_loss_norm must be 'none' or 'rms'; got {aux_loss_norm!r}")
+        self.aux_loss_norm = aux_loss_norm
+        self._last_critic_value_loss = self._last_critic_aux_loss = self._last_critic_grad_norm = 0.0
         self._aux_rewards: torch.Tensor | None = None
         self._aux_dones: torch.Tensor | None = None
         # Reward scaling (reference REPPO env.reward_scaling): dt-scaled sim
@@ -270,6 +293,8 @@ class REPPO:
         }
         if self.alpha_optimizer is not None:
             state["alpha_optimizer"] = self.alpha_optimizer.state_dict()
+        if self.reward_normalizer is not None:
+            state["reward_normalizer"] = {k: v.clone() for k, v in self.reward_normalizer.state_dict().items()}
         return state
 
     def load_extra_state(self, state: dict) -> None:
@@ -286,6 +311,24 @@ class REPPO:
         if "alpha_optimizer" in state and self.alpha_optimizer is not None:
             self.alpha_optimizer.load_state_dict(state["alpha_optimizer"])
         self._iteration = int(state.get("iteration", self._iteration))
+        if self.reward_normalizer is not None:
+            if "reward_normalizer" in state:
+                self._load_reward_normalizer(state["reward_normalizer"])
+            else:
+                print(
+                    "[REPPO] WARNING: this checkpoint has no reward normaliser state. Training on from it would "
+                    "restart the reward scale and no longer match the critic."
+                )
+
+    def _load_reward_normalizer(self, state: dict) -> None:
+        state = dict(state)
+        # G is one running return per env. With another number of envs it starts again from zero; the
+        # scale comes from the other buffers.
+        num_envs = self.storage.num_envs if self.storage is not None else state["G"].numel()
+        if state["G"].numel() != num_envs:
+            state["G"] = torch.zeros(num_envs)
+        self.reward_normalizer.G = torch.zeros_like(state["G"], device=self.device)
+        self.reward_normalizer.load_state_dict(state)
 
     def _advance_target_entropy(self) -> None:
         """Linear target-entropy anneal, held flat until `target_entropy_anneal_start`.
@@ -447,6 +490,7 @@ class REPPO:
                     self._collect_aux_targets.append(
                         self.policy.evaluate_q_features(norm_next_priv, next_a, normalized=True)
                     )
+                self._collect_extra_bootstrap(norm_next_priv, next_a)
 
         self.transition.truncated = time_outs
 
@@ -569,6 +613,13 @@ class REPPO:
             if self.policy.is_distributional_critic:
                 c = self.policy.critic
                 self._diagnostics["frac_targets_clipped"] = ((ret > c.v_max) | (ret < c.v_min)).float().mean().item()
+            if self.reward_normalizer is not None:
+                # Rewards are divided by this; G_std / G_absmax are the running return statistics
+                # it is built from (native reward units).
+                rn = self.reward_normalizer
+                self._diagnostics["reward_norm_scale"] = rn.denominator().item()
+                self._diagnostics["reward_norm_G_std"] = rn.G_rms._std.squeeze().item()
+                self._diagnostics["reward_norm_G_absmax"] = rn.G_r_max.item()
 
         # last_critic_obs is unused (we already have stored next_obs for every step,
         # including the last). Keep the runner signature compatible.
@@ -583,6 +634,8 @@ class REPPO:
         critic_loss_sum = 0.0
         actor_loss_sum = entropy_sum = kl_sum = q_value_sum = alpha_temp_loss_sum = alpha_kl_loss_sum = 0.0
         actor_gn_sum = critic_gn_sum = dep_gap_sum = 0.0
+        critic_value_loss_sum = critic_aux_loss_sum = critic_clipped = 0.0
+        kl_p99_sum = kl_max = kl_over_sum = 0.0
         # Last-minibatch values, for like-for-like comparison with the reference's logging
         # (which reports the final minibatch, not a mean). See metrics_out below.
         critic_loss_last = q_value_last = entropy_last = kl_last = 0.0
@@ -598,11 +651,18 @@ class REPPO:
                 critic_obs_b, actions_b, returns_b, truncated_b, aux_target_b, aux_reward_b, aux_done_b
             )
             critic_loss_sum += critic_loss
+            self._after_critic_update(idx_b, critic_obs_b, actions_b, truncated_b)
+            critic_value_loss_sum += self._last_critic_value_loss
+            critic_aux_loss_sum += self._last_critic_aux_loss
+            critic_clipped += float(self._last_critic_grad_norm > self.max_grad_norm)
 
             metrics = self._update_actor(obs_b, critic_obs_b, old_mu_b, old_sigma_b)
             actor_loss_sum += metrics["actor_loss"]
             entropy_sum += metrics["entropy"]
             kl_sum += metrics["kl"]
+            kl_p99_sum += metrics["kl_p99"]
+            kl_over_sum += metrics["kl_frac_over_bound"]
+            kl_max = max(kl_max, metrics["kl_max"])
             q_value_sum += metrics["q_value"]
             alpha_temp_loss_sum += metrics["alpha_temp_loss"]
             alpha_kl_loss_sum += metrics["alpha_kl_loss"]
@@ -630,6 +690,12 @@ class REPPO:
             "surrogate": actor_loss_sum / max(n, 1),
             "entropy": entropy_sum / max(n, 1),
             "kl": kl_sum / max(n, 1),
+            # Per-state KL tail: mean over minibatches of the per-minibatch 99th percentile, and
+            # the largest single-state KL of the update. The gate acts per state, the mean hides it.
+            "kl_p99": kl_p99_sum / max(n, 1),
+            "kl_max": kl_max,
+            # Share of states at or above the bound. With kl_clip_mode "clipped" their loss is the KL alone.
+            "kl_frac_over_bound": kl_over_sum / max(n, 1),
             "q_value": q_value_sum / max(n, 1),
             "alpha_temp": self.alpha_temp.item(),
             "alpha_kl": self.alpha_kl.item(),
@@ -641,6 +707,11 @@ class REPPO:
             "deployment_gap": dep_gap_sum / max(n, 1),
             "actor_grad_norm": actor_gn_sum / max(n, 1),
             "critic_grad_norm": critic_gn_sum / max(n, 1),
+            # value_function = value loss + aux_loss_mult * aux loss; the parts, and the
+            # share of minibatches whose critic gradient hit the clip.
+            "critic_value_loss": critic_value_loss_sum / max(n, 1),
+            "critic_aux_loss": critic_aux_loss_sum / max(n, 1),
+            "critic_clip_frac": critic_clipped / max(n, 1),
             # LAST-minibatch values alongside the means above. The reference assigns its
             # log dict INSIDE the minibatch loop, so every per-iteration scalar it reports
             # is the last minibatch of the last epoch — not a mean. Comparing our means
@@ -713,6 +784,8 @@ class REPPO:
         # references (torchrl truncation_mask, rsl_rl (1 - truncations)) drop them
         # unconditionally. Truncations are rare, so the lost signal is negligible.
         mask = (1.0 - truncated.view(-1)).clamp_(0.0, 1.0)
+        if not self.critic_mask_truncated:
+            mask = torch.ones_like(mask)
         # "mask": mean over the surviving samples. "batch": reference convention —
         # masked samples still count in the denominator, so dropping a step also
         # shrinks the gradient rather than just removing the sample.
@@ -741,13 +814,20 @@ class REPPO:
                 # and the whole thing is masked by (1 - done) before the outer
                 # (1 - truncated) mask below.
                 pred, pred_rew = self.policy.evaluate_q_features_reward(critic_obs, actions, normalized=True)
+                pred, aux_target = self._aux_feature_pair(pred, aux_target)
                 se = torch.cat([(pred - aux_target).pow(2), (pred_rew - aux_reward.view(-1, 1)).pow(2)], dim=-1)
                 not_done = (1.0 - aux_done.view(-1, 1)).clamp_(0.0, 1.0) if aux_done is not None else 1.0
                 aux_per_sample = (not_done * se).mean(dim=-1)
             else:
                 pred = self.policy.evaluate_q_features(critic_obs, actions, normalized=True, predict=True)
+                pred, aux_target = self._aux_feature_pair(pred, aux_target)
                 aux_per_sample = (pred - aux_target).pow(2).mean(dim=-1)
-            critic_loss = critic_loss + self.aux_loss_mult * (mask * aux_per_sample).sum() / denom
+            aux_loss = (mask * aux_per_sample).sum() / denom
+            self._last_critic_aux_loss = aux_loss.item()
+            critic_loss = critic_loss + self.aux_loss_mult * aux_loss
+        else:
+            self._last_critic_aux_loss = 0.0
+        self._last_critic_value_loss = (critic_loss - self.aux_loss_mult * self._last_critic_aux_loss).item()
 
         self.critic_optimizer.zero_grad()
         critic_loss.backward()
@@ -760,6 +840,42 @@ class REPPO:
         )
         self.critic_optimizer.step()
         return critic_loss.item()
+
+    # ------------------------------------------------------------------
+    # Extension hooks (no-ops here; Safe-REPPO uses them for its cost critics)
+    # ------------------------------------------------------------------
+
+    def _collect_extra_bootstrap(self, next_critic_obs: torch.Tensor, next_actions: torch.Tensor) -> None:
+        """Called at collection with the normalized s' and the bootstrap action a' ~ pi(s')."""
+
+    def _after_critic_update(
+        self, idx: torch.Tensor, critic_obs: torch.Tensor, actions: torch.Tensor, truncated: torch.Tensor
+    ) -> None:
+        """Called after each reward-critic step, before the actor step of the same minibatch."""
+
+    def _actor_q_objective(
+        self,
+        critic_obs: torch.Tensor,
+        actions: torch.Tensor,
+        q: torch.Tensor,
+        new_params: tuple[torch.Tensor, torch.Tensor],
+        old_params: tuple[torch.Tensor, torch.Tensor],
+    ) -> torch.Tensor:
+        """Hook for subclasses: the per-sample value the actor maximises, given the reward ``q``.
+
+        ``new_params`` and ``old_params`` are the base Normals' (mu, sigma) of the policy being
+        updated, with gradient, and of the policy that collected the batch.
+        """
+        return q
+
+    def _aux_feature_pair(self, pred: torch.Tensor, target: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.aux_loss_norm == "none":
+            return pred, target
+
+        def rms_unit(x: torch.Tensor) -> torch.Tensor:
+            return x / x.pow(2).mean(dim=-1, keepdim=True).add(1e-6).sqrt()
+
+        return rms_unit(pred), rms_unit(target)
 
     @staticmethod
     def _hlgauss_embed(targets: torch.Tensor, v_min: float, v_max: float, num_atoms: int) -> torch.Tensor:
@@ -802,9 +918,10 @@ class REPPO:
         self._set_critic_grad(requires_grad=False)
         q_pi = self.policy.evaluate_q(critic_obs, action_pi, normalized=True).squeeze(-1)
 
-        primary = self.alpha_temp.detach() * log_prob_pi - q_pi
+        q_objective = self._actor_q_objective(critic_obs, action_pi, q_pi, (mu_new, sigma_new), (old_mu, old_sigma))
+        primary = self.alpha_temp.detach() * log_prob_pi - q_objective
 
-        if getattr(self.policy, "squash", "none") == "tanh":
+        if getattr(self.policy, "squash", "none") == "tanh" and self.kl_estimator == "mc":
             # Tanh-squashed policy: no closed-form KL — use the reference's MC
             # estimator (16 samples from the OLD squashed policy):
             #   KL(old‖new) ≈ E_{a~old}[log old(a) − log new(a)]
@@ -818,7 +935,7 @@ class REPPO:
             new_lp = new_td.log_prob(old_a).sum(dim=-1)  # [16, B], grads -> new params
             kl = (old_lp - new_lp).mean(dim=0)  # [B]
         else:
-            # Closed-form Gaussian KL on raw (μ, σ): reference π_old ‖ π_new.
+            # Closed-form Gaussian KL on raw (μ, σ): reference π_old ‖ π_new (also exact for the squashed policy).
             # KL(N(μ_o, σ_o) ‖ N(μ_n, σ_n)) per dim:
             #   log(σ_n/σ_o) + (σ_o^2 + (μ_o − μ_n)^2)/(2σ_n^2) − 1/2
             var_old = old_sigma.pow(2)
@@ -873,10 +990,17 @@ class REPPO:
         # α_kl: increase α_kl when KL exceeds the bound.
         alpha_kl_loss = self.alpha_kl * (self.desired_kl - kl.mean().detach())
 
+        # Optional extra actor term from a subclass (None by default, then the step is unchanged). It is
+        # built here, with the critics' requires_grad still off, and joins the same backward and step.
+        extra_actor_loss = self._extra_actor_loss()
+
         self.optimizer.zero_grad()
         if self.alpha_optimizer is not None:
             self.alpha_optimizer.zero_grad()
-        (actor_loss + alpha_temp_loss + alpha_kl_loss).backward()
+        total_loss = actor_loss + alpha_temp_loss + alpha_kl_loss
+        if extra_actor_loss is not None:
+            total_loss = total_loss + extra_actor_loss
+        total_loss.backward()
         clip_params: list[nn.Parameter] = list(self.policy.actor.parameters())
         if self.dual_optim_mode == "actor":
             # Reference: the duals are actor parameters, so they are inside the norm.
@@ -891,6 +1015,9 @@ class REPPO:
             "actor_loss": actor_loss.item(),
             "entropy": entropy.mean().item(),
             "kl": kl.mean().item(),
+            "kl_p99": torch.quantile(kl.detach().float(), 0.99).item(),
+            "kl_max": kl.detach().max().item(),
+            "kl_frac_over_bound": (kl.detach() >= self.desired_kl).float().mean().item(),
             "q_value": q_pi.mean().item(),
             "alpha_temp_loss": alpha_temp_loss.item(),
             "alpha_kl_loss": alpha_kl_loss.item(),
@@ -902,6 +1029,10 @@ class REPPO:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _extra_actor_loss(self) -> torch.Tensor | None:
+        """Hook for an additional actor loss term in the same optimizer step; REPPO adds none."""
+        return None
 
     def _set_critic_grad(self, requires_grad: bool) -> None:
         for param in self.policy.critic.parameters():

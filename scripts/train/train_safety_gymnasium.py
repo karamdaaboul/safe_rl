@@ -103,6 +103,9 @@ def load_train_cfg(config_path: str) -> Tuple[Dict[str, Any], Dict[str, Any], in
             "eval_modes": runner_cfg.get("eval_modes", ["ode", "sde"]),
             # Episodic-cost estimate the constraint update sees (OnPolicyRunner.cost_signal).
             "cost_signal": runner_cfg.get("cost_signal", "episodes"),
+            # Extra checkpoints after these iteration indices, and one JSON line of scalars per iteration.
+            "extra_save_iterations": runner_cfg.get("extra_save_iterations", []),
+            "metrics_jsonl": runner_cfg.get("metrics_jsonl", False),
         }
         # Handle symmetry config for on-policy algorithms
         symmetry_cfg = algorithm_cfg.get("symmetry_cfg")
@@ -157,6 +160,12 @@ def main() -> None:
     parser.add_argument("--device", type=str, default="cpu", help="Torch device for training.")
     parser.add_argument("--max_iterations", type=int, default=None, help="Override max iterations from config.")
     parser.add_argument("--cost_limits", type=str, default=None, help="Comma-separated cost limits.")
+    parser.add_argument(
+        "--layout_refresh_iterations",
+        type=int,
+        default=0,
+        help="CRAX only: draw new start layouts every N iterations (0: each env replays its first layout).",
+    )
     parser.add_argument("--render_mode", type=str, default=None, help="Render mode (e.g. human, rgb_array).")
     parser.add_argument("--log_dir", type=str, default="logs/safety_gymnasium", help="Root log directory.")
     parser.add_argument(
@@ -465,6 +474,8 @@ def main() -> None:
     if extra_env_kwargs:
         print(f"[INFO] env kwargs from config: {extra_env_kwargs}")
         vec_kwargs.update(extra_env_kwargs)
+    if args.layout_refresh_iterations > 0:
+        vec_kwargs["layout_refresh_steps"] = args.layout_refresh_iterations * int(train_cfg["num_steps_per_env"])
     if vision:
         # Must be set before the vector-env subprocess workers spawn so each
         # worker gets a headless EGL rendering context.
