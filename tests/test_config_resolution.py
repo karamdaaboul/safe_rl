@@ -18,6 +18,8 @@ SAFE_ALGORITHMS = {
     "P3O",
     "PCRPO",
     "PPOL_PID",
+    "SafeREPPO",
+    "SafeREPPOBudget",
     "SafeSAC",
 }
 
@@ -51,12 +53,16 @@ def test_safe_algorithm_cost_limits_are_valid_when_present(config_path: Path) ->
 
     algorithm_cfg = cfg["algorithm"]
     algorithm_name = algorithm_cfg["class_name"]
-    if algorithm_name not in SAFE_ALGORITHMS or "cost_limits" not in algorithm_cfg:
+    if algorithm_name not in SAFE_ALGORITHMS:
         return
 
-    cost_limits = algorithm_cfg["cost_limits"]
-    assert isinstance(cost_limits, list), f"{config_path} cost_limits must be a list"
-    assert cost_limits, f"{config_path} cost_limits must not be empty"
-    assert all(
-        isinstance(limit, (float, int)) for limit in cost_limits
-    ), f"{config_path} cost_limits must contain only numbers"
+    # "task" is a documented value of train_unitree_g1_safe.py: with ``env.task_costs`` it is replaced by the
+    # task's own budgets before the algorithm is built. No other trainer resolves it.
+    task_costs = (cfg.get("env") or {}).get("task_costs") is True
+    for key in ("cost_limits", "pid_cost_limits"):
+        limits = algorithm_cfg.get(key)
+        if key not in algorithm_cfg or (limits == "task" and task_costs):
+            continue
+        assert isinstance(limits, list), f"{config_path} {key} must be a list"
+        assert limits, f"{config_path} {key} must not be empty"
+        assert all(isinstance(limit, (float, int)) for limit in limits), f"{config_path} {key} must be numbers"

@@ -13,9 +13,22 @@ CartpoleSwingup/Balance    1 if the cart is at or past ``|x| = 0.25``           
 WalkerWalk/Run             1 if any joint turns faster than 16.25 rad/s                   100
 HumanoidWalk               1 if any of the 17 body joints is outside its range            100
 Go1JoystickFlatTerrain     summed joint-position excess over the soft joint limits         20
+G1JoystickFlatTerrain      1 if the humanoid breaks any of four safety limits (below)      60*
 =========================  ==========================================================  =====
 
 Limits are undiscounted per-episode sums (1000 steps), the values ss2r trains with.
+
+**G1 humanoid** (not in ss2r). One unsafe-step cost built from the constraints of recent humanoid safe-RL papers,
+each also kept on its own in ``info["cost_terms"]``:
+
+1. joint limits: a joint past Playground's soft limit (95% of its range; its ``dof_pos_limits`` term);
+2. self-collision: a hand touching its thigh (Playground's ``collision`` term);
+3. foot impact: a vertical foot force above 500 N (Playground's ``contact_force`` term);
+4. posture: pelvis below 0.67 m (RSGF-RL's G1 walking limit) or torso tilted more than 0.8 rad (LIMBO's).
+
+The three Playground terms move from the reward into the cost, as ss2r does with Go1's joint limits; the rest of the
+reward is Playground's. *The limit of 60 is half of what an unconstrained REPPO policy spends (121.5 steps per
+episode; ECO's recipe), fixed before any constrained run.
 
 Differences from ss2r, on purpose:
 
@@ -28,6 +41,7 @@ Differences from ss2r, on purpose:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -38,6 +52,10 @@ from mujoco_playground import registry, wrapper
 
 CARTPOLE_SLIDER_BOUND = 0.25
 WALKER_JOINT_VELOCITY_LIMIT = 16.25  # rad/s, ss2r's 65 * 0.25
+G1_MIN_PELVIS_HEIGHT = 0.67  # m, RSGF-RL's G1 walking limit (the knees-bent start pose stands at 0.755 m)
+G1_MAX_TILT = 0.8  # rad, LIMBO's tilt limit; the task itself only ends an episode past horizontal
+G1_COST_TERMS = ("joint_limits", "self_collision", "foot_impact", "posture")
+G1_REWARD_TERMS_MOVED_TO_COST = ("dof_pos_limits", "collision", "contact_force")
 HUMANOID_JOINTS = (
     "abdomen_z",
     "abdomen_y",
@@ -133,6 +151,39 @@ class Go1JointLimitCost(CostWrapper):
         return self.env._cost_joint_pos_limits(data.qpos[7:])
 
 
+class G1SafetyCost(CostWrapper):
+    """1 if the G1 humanoid breaks any of its four safety limits this step; each limit also in ``cost_terms``."""
+
+    def __init__(self, env, min_pelvis_height: float = G1_MIN_PELVIS_HEIGHT, max_tilt: float = G1_MAX_TILT) -> None:
+        super().__init__(env)
+        # Before the first trace: the reward reads these scales when the step is compiled.
+        for term in G1_REWARD_TERMS_MOVED_TO_COST:
+            env._config.reward_config.scales[term] = 0.0
+        self.min_pelvis_height = float(min_pelvis_height)
+        self.min_up_z = math.cos(float(max_tilt))
+
+    def terms(self, data) -> jax.Array:
+        env = self.env
+        joint_limits = env._cost_joint_pos_limits(data.qpos[7:]) > 0.0
+        self_collision = env._cost_collision(data) > 0
+        foot_impact = env._cost_contact_force(data) > 0.0
+        torso_up_z = env.get_gravity(data, "torso")[-1]  # world z of the torso's z-axis: 1 upright, cos(tilt)
+        posture = (data.qpos[2] < self.min_pelvis_height) | (torso_up_z < self.min_up_z)
+        return jnp.stack([joint_limits, self_collision, foot_impact, posture]).astype(jnp.float32)
+
+    def cost(self, data) -> jax.Array:
+        return jnp.max(self.terms(data))
+
+    def reset(self, rng: jax.Array):
+        state = super().reset(rng)
+        return state.replace(info={**state.info, "cost_terms": jnp.zeros(len(G1_COST_TERMS))})
+
+    def step(self, state, action: jax.Array):
+        nstate = self.env.step(state, action)
+        terms = self.terms(nstate.data)
+        return nstate.replace(info={**nstate.info, "cost": jnp.max(terms), "cost_terms": terms})
+
+
 @dataclass(frozen=True)
 class SafeTask:
     base: str
@@ -140,6 +191,8 @@ class SafeTask:
     cost_limit: float
     # Playground config values the safe version changes (applied before the caller's overrides).
     config: tuple[tuple[str, Any], ...] = ()
+    # Names of the limits in ``info["cost_terms"]``, for a cost built from several (G1); empty otherwise.
+    cost_term_names: tuple[str, ...] = ()
 
 
 TASKS: dict[str, SafeTask] = {
@@ -152,6 +205,8 @@ TASKS: dict[str, SafeTask] = {
     "Go1JoystickFlatTerrain": SafeTask(
         "Go1JoystickFlatTerrain", Go1JointLimitCost, 20.0, config=(("soft_joint_pos_limit_factor", 0.75),)
     ),
+    # Provisional limit (see the module docstring); Playground's pushes are on in this task by default.
+    "G1JoystickFlatTerrain": SafeTask("G1JoystickFlatTerrain", G1SafetyCost, 60.0, cost_term_names=G1_COST_TERMS),
 }
 
 

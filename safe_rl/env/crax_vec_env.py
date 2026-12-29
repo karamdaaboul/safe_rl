@@ -42,6 +42,11 @@ from typing import Any
 from .vec_env import VecEnv
 
 ENV_ID_PREFIX = "Crax-"
+# Seed offset of the evaluation twin, so evaluation never replays the training env's reset stream.
+EVAL_SEED_OFFSET = 10_000
+# Layout fields a CRAX env keeps in ``state.info`` next to the simulator state. Costs and goal rewards
+# are computed from these, so a new start state needs them swapped together with it.
+_LAYOUT_INFO_KEYS = ("hazard_positions", "goal_positions", "last_dist_goal")
 # Safety-Gymnasium adapter options the shared scripts always pass (see ``make_env`` callers).
 _SG_FEATURE_SWITCHES = frozenset(
     {"render_mode", "geom_margin", "goal_pseudo_terminal", "cost_limit_curriculum", "risk_modes", "cbf_state", "vision"}
@@ -78,8 +83,30 @@ class CraxVecEnv(VecEnv):
         horizon_feature: bool = False,
         budget_feature: bool = False,
         budget_limit: float | None = None,
+        num_eval_envs: int = 128,
+        layout_refresh_steps: int = 0,
         **kwargs: Any,
     ) -> None:
+        # Everything needed to build the evaluation twin lazily (see ``eval_env``).
+        self._num_eval_envs = int(num_eval_envs)
+        self._eval_env: CraxVecEnv | None = None
+        self._eval_twin_kwargs = {
+            "env_id": env_id,
+            "device": device,
+            "seed": (0 if seed is None else int(seed)) + EVAL_SEED_OFFSET,
+            "level": level,
+            "episode_length": episode_length,
+            "action_repeat": action_repeat,
+            "cost_limits": cost_limits,
+            "env_kwargs": env_kwargs,
+            "horizon_feature": horizon_feature,
+            "num_eval_envs": 0,  # the twin never builds a twin of its own
+        }
+        # CRAX's auto-reset returns every env to its first start state, so a run sees ``num_envs`` layouts
+        # and no others. N > 0 draws new start states every N steps; running episodes are not cut, an
+        # env takes its new layout at its next reset. 0 keeps CRAX's behaviour.
+        self._layout_refresh_steps = int(layout_refresh_steps)
+        self._steps_since_refresh = 0
         if budget_feature:
             raise ValueError("CraxVecEnv does not implement budget_feature; only horizon_feature is supported")
         del budget_limit
@@ -200,7 +227,29 @@ class CraxVecEnv(VecEnv):
 
         pipeline_state = self._jax.tree.map(where_done, state.info["first_pipeline_state"], state.pipeline_state)
         obs = self._jax.tree.map(where_done, state.info["first_obs"], state.obs)
+        if "first_layout" in state.info:  # layout refresh on, see ``_refresh_layouts``
+            layout = {k: where_done(v, state.info[k]) for k, v in state.info["first_layout"].items()}
+            state = state.replace(info={**state.info, **layout})
         return state.replace(pipeline_state=pipeline_state, obs=obs), final_obs
+
+    def _layout_info(self, info: dict) -> dict:
+        return {k: info[k] for k in _LAYOUT_INFO_KEYS if k in info}
+
+    def _refresh_layouts(self) -> None:
+        """Replace the start states that the auto-reset restores by freshly sampled ones."""
+        jnp = self._jnp
+        self._key, sub = self._jax.random.split(self._key)
+        fresh = self._reset_fn(sub).info
+        info = dict(self._state.info)
+        fresh = {**fresh, "first_layout": self._layout_info(fresh)}
+        for name in ("first_pipeline_state", "first_obs", "first_layout"):
+            # Same dtypes as before (see ``reset``), or the jitted step would compile again.
+            info[name] = self._jax.tree_util.tree_map(
+                lambda new, old: jnp.asarray(new, dtype=old.dtype) if isinstance(old, self._jax.Array) else new,
+                fresh[name],
+                info[name],
+            )
+        self._state = self._state.replace(info=info)
 
     def _append_horizon(self, obs: torch.Tensor) -> torch.Tensor:
         if not self.horizon_feature:
@@ -209,6 +258,20 @@ class CraxVecEnv(VecEnv):
 
         u = normalized_remaining_horizon(self._episode_length_buf, self.max_episode_length).to(obs.dtype)
         return torch.cat([obs, u], dim=-1)
+
+    @property
+    def eval_env(self) -> CraxVecEnv | None:
+        """A second, independently seeded env of the same task for evaluation, built on first use.
+
+        Evaluating on the training env would reset all its envs together, undoing the random
+        episode starts, and hand the runner a rollout that begins at t = 0. None when
+        ``num_eval_envs`` is 0.
+        """
+        if self._num_eval_envs <= 0:
+            return None
+        if self._eval_env is None:
+            self._eval_env = CraxVecEnv(num_envs=self._num_eval_envs, **self._eval_twin_kwargs)
+        return self._eval_env
 
     # ------------------------------------------------------------------ helpers
 
@@ -239,6 +302,10 @@ class CraxVecEnv(VecEnv):
         self._state = self._jax.tree_util.tree_map(
             lambda x: jnp.asarray(x, dtype=x.dtype) if isinstance(x, self._jax.Array) else x, state
         )
+        if self._layout_refresh_steps > 0:
+            info = self._state.info
+            self._state = self._state.replace(info={**info, "first_layout": self._layout_info(info)})
+            self._steps_since_refresh = 0
         self._jax.block_until_ready(self._state.obs)
         self._episode_length_buf.zero_()
         self._episode_reward.zero_()
@@ -254,6 +321,11 @@ class CraxVecEnv(VecEnv):
     def step(self, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict]:
         if self._state is None:
             self.reset()
+        if self._layout_refresh_steps > 0:
+            self._steps_since_refresh += 1
+            if self._steps_since_refresh >= self._layout_refresh_steps:
+                self._steps_since_refresh = 0
+                self._refresh_layouts()
         state, final_obs = self._step_fn(self._state, self._actions_to_jax(actions))
         self._jax.block_until_ready((state.obs, final_obs, state.reward, state.done, state.info["cost"]))
         self._state = state
@@ -289,3 +361,6 @@ class CraxVecEnv(VecEnv):
 
     def close(self) -> None:
         self._state = None
+        if self._eval_env is not None:
+            self._eval_env.close()
+            self._eval_env = None

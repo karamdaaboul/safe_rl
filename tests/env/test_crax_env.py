@@ -120,3 +120,58 @@ def test_crax_action_repeat_counts_agent_steps():
         for i in dones.nonzero().flatten().tolist():
             first_done.setdefault(i, t)
     assert first_done == {0: 3, 1: 1}
+
+
+@needs_crax
+@pytest.mark.slow
+def test_crax_eval_env_is_separate_and_differently_seeded(env):
+    obs, _ = env.reset()
+    state_before = env._state
+    twin = env.eval_env
+    assert twin is env.eval_env and twin is not env and twin.eval_env is None
+    assert twin.num_envs == 128 and twin.num_obs == env.num_obs and twin.horizon_feature
+    assert twin.max_episode_length == env.max_episode_length
+    twin_obs, _ = twin.reset()
+    twin.step(torch.zeros(twin.num_envs, twin.num_actions, device=twin.device))
+    assert env._state is state_before and torch.equal(env.get_observations()[0], obs)
+    assert not torch.allclose(twin_obs[: env.num_envs, :-1], obs[:, :-1])
+
+
+@needs_crax
+@pytest.mark.slow
+def test_layout_refresh_swaps_the_whole_layout_at_the_next_reset():
+    """Without a refresh every reset restores the first layout, with one the layout drawn last.
+
+    Reacher computes its cost from ``info["hazard_positions"]``: those must always be the hazards of
+    the simulator state, or a refreshed env is charged for hazards that are no longer there.
+    """
+    from safe_rl.env import make_env
+
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    env = make_env(
+        "Crax-safe_reacher-L1", num_envs=4, device=device, episode_length=EPISODE, layout_refresh_steps=4
+    )
+    hazard_ids = list(env._inner_env.unwrapped._hazard_mocap_ids)
+
+    def layout():
+        in_info = env._to_torch(env._state.info["hazard_positions"]).clone()
+        in_simulator = env._to_torch(env._state.pipeline_state.mocap_pos).clone()[:, hazard_ids]
+        torch.testing.assert_close(in_info, in_simulator)
+        return in_info
+
+    env.reset()
+    start, actions = layout(), torch.zeros(4, env.num_actions, device=env.device)
+    for step in range(1, EPISODE):
+        _, _, dones, _ = env.step(actions)
+        assert not dones.any()
+        torch.testing.assert_close(layout(), start)  # the refresh at step 4 leaves running episodes alone
+    obs, _, dones, _ = env.step(actions)
+    assert dones.all()
+    second = layout()
+    assert not torch.isclose(second, start).all(dim=-1).any()
+    torch.testing.assert_close(obs, env._to_torch(env._state.info["first_obs"]))
+    compiled = env._step_fn._cache_size()
+    for _ in range(EPISODE):
+        env.step(actions)
+    assert not torch.isclose(layout(), second).all(dim=-1).any()
+    assert env._step_fn._cache_size() == compiled  # a refresh must not recompile the physics step

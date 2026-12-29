@@ -23,6 +23,8 @@ ON_POLICY_TRAINING_TYPES = {
     "CPO": "saferl",
     "FPPO": "saferl",
     "FOCOPS": "saferl",
+    "SafeREPPO": "saferl",
+    "SafeREPPOBudget": "saferl",
     "Distillation": "distillation",
 }
 

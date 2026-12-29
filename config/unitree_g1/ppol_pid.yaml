@@ -1,0 +1,73 @@
+# PPO-Lagrangian with a PID multiplier (PPOL_PID) on Unitree's G1 walking task with the budget of 6 unsafe steps per
+# 1000-step episode. config/unitree_g1/ppo.yaml (Unitree's own G1 PPO recipe) with
+# only the cost critic, the PID Lagrangian (the gains of config/unitree_g1/safe_reppo_pid.yaml) and the budget added,
+# trained for the same 200M env steps as Safe REPPO.
+algorithm:
+  class_name: PPOL_PID
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  desired_kl: 0.01
+  entropy_coef: 0.01
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.001
+  num_learning_epochs: 5
+  num_mini_batches: 4
+  schedule: adaptive
+  cost_limits: [25.0]              # the env's rescaled budget (6 native steps -> 25), set by the launcher
+  # PID Lagrangian: the same gains, cap, smoothing and delay as config/unitree_g1/safe_reppo_pid.yaml
+  lagrangian_pid: [0.1, 0.01, 0.01]  # [Kp, Ki, Kd]
+  lambda_init: [0.001]
+  lambda_max: 100.0
+  pid_i_max: 25.0
+  pid_delta_p_ema_alpha: 0.95
+  pid_delta_d_ema_alpha: 0.95
+  pid_d_delay: 10
+  sum_norm: true                   # advantage (A_r - lambda A_c) / (1 + lambda), as Safe REPPO's actor
+  diff_norm: false
+  cost_loss_coef: 1.0
+  use_clipped_cost_loss: true
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_obs_normalization: true
+  critic_obs_normalization: true
+  actor_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: elu
+  cost_critic_kwargs:              # same shape as the reward critic
+    hidden_dims: [512, 256, 128]
+    activation: elu
+
+runner:
+  num_steps_per_env: 24
+  max_iterations: 2035             # 2035 x 4096 envs x 24 steps = 200M env steps (Safe REPPO: 1526 x 131,072)
+  empirical_normalization: false   # the policy normalises its own inputs (actor/critic_obs_normalization)
+  save_interval: 100
+  cost_signal: rollout_rate        # J_hat = T x mean per-step cost of the current rollout (as Safe REPPO)
+  experiment_name: unitree_g1_ppol_pid
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_unitree_g1
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  cost_limit: 6.0                  # budget: native unsafe steps per episode
+  cost_rescale_to: 25.0            # costs x 25/6 so the budget reads 25, as in config/unitree_g1/safe_reppo_pid.yaml

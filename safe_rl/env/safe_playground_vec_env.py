@@ -10,7 +10,8 @@ Same contract as :class:`~safe_rl.env.crax_vec_env.CraxVecEnv`:
 - ``extras["costs"]`` is the per-step cost; ``cost_limits`` are undiscounted per-episode sums.
 - ``extras["time_outs"]`` marks time-limit ends; ``extras["final_observation"]`` is every env's
   observation before auto-reset, so off-policy runners bootstrap time-outs from the real last state.
-- Finished episodes report undiscounted ``reward``, ``cost`` and ``length`` in ``extras["log"]``.
+- Finished episodes report undiscounted ``reward``, ``cost`` and ``length`` in ``extras["log"]``; a task whose cost is
+  built from several limits (G1) also reports each limit's step count as ``cost_term_<name>``.
 - ``cost_rescale_to`` scales every cost so the task's own budget (e.g. 100) becomes the given value
   (e.g. 25), which lets settings tuned for one budget carry over. ``cost_limits`` are then in the
   rescaled unit; ``extras["log"]["cost_native"]`` keeps the episode cost in the task's own unit.
@@ -18,11 +19,27 @@ Same contract as :class:`~safe_rl.env.crax_vec_env.CraxVecEnv`:
   envs at random points of their first episode (``supports_random_episode_start``).
 - A non-finite physics state ends that env's episode (zero reward and cost, not a time-out);
   ``num_invalid_states`` counts them.
+- ``early_end_cost=True`` makes an episode that ends before its time limit (a fall, or G1's feet touching each
+  other or the other shin) cost the task's whole budget on its last step: that step's cost becomes
+  ``max(cost, budget)``. Ending an episode then never saves cost, so a policy cannot dodge its budget by ending the
+  episode. Time-outs and non-finite physics states are not early ends. Finished episodes also report
+  ``ended_early`` (1 or 0) and ``cost_plain_native`` (the cost without that charge). ``extras["plain_costs"]``
+  carries the step costs without the charge: the runner's PID cost rate (``cost_signal: rollout_rate``) uses them,
+  so the charge shapes the cost critic only and never winds the multiplier up. Off by default.
 - Tasks with a privileged critic observation (Go1: ``privileged_state``) put it in
   ``extras["observations"]["critic"]``.
 
 Each env restarts from its own first reset state after every episode (the Brax/Playground
 ``AutoResetWrapper`` behaviour, also CRAX's).
+
+``physics_randomization_seed`` gives every env its own physics, drawn once by the task's own MuJoCo
+Playground domain randomizer (Go1: floor friction, joint friction and armature, link masses, torso mass,
+centre of mass, ``qpos0``), through Playground's ``BraxDomainRandomizationVmapWrapper``, the wrapper its
+training pipeline uses. The same seed gives the same physics; ``None`` (the default) leaves the model as it is.
+``physics_randomization=True`` without an explicit seed draws them from the env's own ``seed`` instead (a key
+folded off it, so the draws never coincide with an explicit ``physics_randomization_seed`` of the same value):
+training runs get physics of their own per training seed, evaluations keep their explicit seed.
+Pushes are a task config value: ``env_config={"pert_config": {"enable": True}}`` on Go1.
 
 JAX allocates GPU memory lazily here (``XLA_PYTHON_CLIENT_PREALLOCATE=false``) so it can share the
 device with torch; set the variable yourself before importing JAX to override.
@@ -30,6 +47,7 @@ device with torch; set the variable yourself before importing JAX to override.
 
 from __future__ import annotations
 
+import functools
 import os
 import torch
 from typing import Any
@@ -52,6 +70,20 @@ _SG_FEATURE_SWITCHES = frozenset(
     }
 )
 _SG_FEATURE_PARAMS = frozenset({"geom_margin_d_safe", "geom_margin_min", "vision_size", "mp_context", "budget_limit"})
+# Folded into the env seed's key for ``physics_randomization=True``: keeps those physics draws apart from the
+# explicit-seed stream (``PRNGKey(physics_randomization_seed)``) and from the reset keys (``PRNGKey(seed)``).
+PHYSICS_STREAM_TAG = 7919
+
+
+def early_end_costs(
+    costs: torch.Tensor, dones: torch.Tensor, time_outs: torch.Tensor, invalid: torch.Tensor, budget: float
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """This step's costs with every early end raised to the whole ``budget``, and the early-end mask.
+
+    An early end is a finished episode that neither timed out nor stopped on a non-finite physics state.
+    """
+    early = dones & ~time_outs & ~invalid
+    return torch.where(early, costs.clamp(min=float(budget)), costs), early
 
 
 def parse_safe_playground_env_id(env_id: str) -> str:
@@ -78,6 +110,9 @@ class SafePlaygroundVecEnv(VecEnv):
         env_config: dict[str, Any] | None = None,
         cost_rescale_to: float | None = None,
         squash_actions: bool = False,
+        physics_randomization_seed: int | None = None,
+        physics_randomization: bool = False,
+        early_end_cost: bool = False,
         **kwargs: Any,
     ) -> None:
         unsupported = {k: v for k, v in kwargs.items() if k in _SG_FEATURE_SWITCHES and v not in (None, False, 0)}
@@ -111,10 +146,23 @@ class SafePlaygroundVecEnv(VecEnv):
         self.cost_scale = 1.0 if cost_rescale_to is None else float(cost_rescale_to) / self.default_cost_limit
         self.max_episode_length = int(episode_length or config.episode_length)
         self.squash_actions = bool(squash_actions)
+        self.early_end_cost = bool(early_end_cost)
+        self.budget = self.default_cost_limit * self.cost_scale  # the task's whole budget, in the env's cost unit
 
-        self._inner_env = brax_training.EpisodeWrapper(
-            brax_training.VmapWrapper(base), self.max_episode_length, action_repeat=1
-        )
+        self.physics_randomization_seed = physics_randomization_seed
+        if physics_randomization_seed is not None:
+            physics_key, physics_stream = jax.random.PRNGKey(int(physics_randomization_seed)), "explicit seed"
+        elif physics_randomization:
+            env_key = jax.random.PRNGKey(0 if seed is None else int(seed))
+            physics_key, physics_stream = jax.random.fold_in(env_key, PHYSICS_STREAM_TAG), "env seed"
+        else:
+            physics_key, physics_stream = None, None
+        self.physics_stream = physics_stream
+        if physics_key is None:
+            batched = brax_training.VmapWrapper(base)
+        else:
+            batched = self._randomized(base, TASKS[task].base, physics_key)
+        self._inner_env = brax_training.EpisodeWrapper(batched, self.max_episode_length, action_repeat=1)
         self.num_actions = int(base.action_size)
         obs_size = base.observation_size
         if isinstance(obs_size, dict):
@@ -132,6 +180,9 @@ class SafePlaygroundVecEnv(VecEnv):
             "task": task,
             "episode_length": self.max_episode_length,
             "cost_scale": self.cost_scale,
+            "physics_randomization_seed": physics_randomization_seed,
+            "physics_stream": physics_stream,
+            "early_end_cost": self.early_end_cost,
         }
 
         self._reset_fn = jax.jit(self._reset_batch)
@@ -145,6 +196,20 @@ class SafePlaygroundVecEnv(VecEnv):
         self._episode_length_buf = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self._episode_reward = torch.zeros(self.num_envs, device=self.device)
         self._episode_cost = torch.zeros(self.num_envs, device=self.device)
+        self._episode_plain_cost = torch.zeros(self.num_envs, device=self.device)  # without the early-end charge
+        self.cost_term_names = tuple(TASKS[task].cost_term_names)
+        self._episode_cost_terms = torch.zeros(self.num_envs, len(self.cost_term_names), device=self.device)
+
+    def _randomized(self, base, playground_name: str, key):
+        """Vmap ``base`` over one physics draw per env from the task's Playground domain randomizer."""
+        from mujoco_playground import registry as playground_registry
+        from mujoco_playground._src.wrapper import BraxDomainRandomizationVmapWrapper
+
+        randomizer = playground_registry.get_domain_randomizer(playground_name)
+        if randomizer is None:
+            raise ValueError(f"MuJoCo Playground has no domain randomizer for {playground_name}")
+        keys = self._jax.random.split(key, self.num_envs)
+        return BraxDomainRandomizationVmapWrapper(base, functools.partial(randomizer, rng=keys))
 
     @property
     def episode_length_buf(self) -> torch.Tensor:
@@ -265,6 +330,8 @@ class SafePlaygroundVecEnv(VecEnv):
         self._episode_length_buf.zero_()
         self._episode_reward.zero_()
         self._episode_cost.zero_()
+        self._episode_plain_cost.zero_()
+        self._episode_cost_terms.zero_()
         self._last_obs, self._last_observations = self._split_obs(self._state.obs)
         return self._last_obs, {"observations": dict(self._last_observations)}
 
@@ -287,7 +354,12 @@ class SafePlaygroundVecEnv(VecEnv):
         dones = self._to_torch(state.done).view(-1) > 0.5
         time_outs = self._to_torch(state.info["truncation"]).view(-1) > 0.5
 
-        invalid = int(self._to_torch(state.info["invalid_state"]).sum())
+        invalid_mask = self._to_torch(state.info["invalid_state"]).view(-1) > 0.5
+        early = plain = None
+        if self.early_end_cost:
+            plain = costs
+            costs, early = early_end_costs(costs, dones, time_outs, invalid_mask, self.budget)
+        invalid = int(invalid_mask.sum())
         if invalid:
             if not self.num_invalid_states:
                 print(f"[SafePlaygroundVecEnv] non-finite physics state in {invalid} env(s); their episodes end here")
@@ -302,6 +374,13 @@ class SafePlaygroundVecEnv(VecEnv):
             "costs": costs,
             "final_observation": final_actor,
         }
+        if plain is not None:
+            self._episode_plain_cost += plain
+            extras["plain_costs"] = plain
+        if self.cost_term_names:
+            terms = self._to_torch(state.info["cost_terms"]).view(self.num_envs, -1)
+            self._episode_cost_terms += terms
+            extras["cost_terms"] = terms  # this step's limits per env, native unit (G1)
         if "critic" in final_observations:
             extras["final_critic_observation"] = final_observations["critic"]
         done_ids = dones.nonzero(as_tuple=False).flatten()
@@ -313,9 +392,16 @@ class SafePlaygroundVecEnv(VecEnv):
             }
             if self.cost_scale != 1.0:
                 extras["log"]["cost_native"] = extras["log"]["cost"] / self.cost_scale
+            for k, name in enumerate(self.cost_term_names):
+                extras["log"][f"cost_term_{name}"] = self._episode_cost_terms[done_ids, k].clone()
+            if early is not None:
+                extras["log"]["ended_early"] = early[done_ids].float()
+                extras["log"]["cost_plain_native"] = self._episode_plain_cost[done_ids] / self.cost_scale
+                self._episode_plain_cost[done_ids] = 0.0
             self._episode_length_buf[done_ids] = 0
             self._episode_reward[done_ids] = 0.0
             self._episode_cost[done_ids] = 0.0
+            self._episode_cost_terms[done_ids] = 0.0
 
         self._last_obs, self._last_observations = obs, observations
         return obs, rewards, dones, extras

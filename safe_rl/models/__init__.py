@@ -7,6 +7,7 @@ from .actor_critic_roa import ActorCriticROA, StateHistoryEncoder
 from .critic import DistributionalCritic, StandardCritic
 from .reppo_actor_critic import REPPOActorCritic
 from .sac_actor_critic import SACActorCritic
+from .safe_reppo_actor_critic import SafeREPPOActorCritic
 from .safe_sac_actor_critic import SafeSACActorCritic
 from .student_teacher import StudentTeacher
 from .td3_actor_critic import TD3ActorCritic
@@ -20,6 +21,7 @@ __all__ = [
     "GaussianActor",
     "REPPOActorCritic",
     "SACActorCritic",
+    "SafeREPPOActorCritic",
     "SafeSACActorCritic",
     "StandardCritic",
     "StateHistoryEncoder",

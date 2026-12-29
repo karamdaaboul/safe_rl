@@ -721,3 +721,159 @@ def test_aux_reward_pred_off_leaves_the_embedding_only_path_untouched():
     critic_obs, actions = torch.randn(B, OBS_DIM), torch.randn(B, ACT_DIM)
     loss = alg._update_critic(critic_obs, actions, torch.zeros(B), torch.zeros(B), torch.randn(B, D))
     assert math.isfinite(loss)
+
+
+# ---------------------------------------------------------------------------
+# aux_loss_norm: scale-free self-predictive loss (opt-in)
+# ---------------------------------------------------------------------------
+
+
+def _aux_only_loss(aux_loss_norm: str, aux_target: torch.Tensor, seed: int = 0) -> tuple[float, REPPO]:
+    torch.manual_seed(seed)
+    policy = _make_reference_policy(predict_reward=False)
+    alg = _make_alg(policy, aux_loss_mult=1.0, aux_loss_norm=aux_loss_norm)
+    torch.manual_seed(1)
+    B = aux_target.shape[0]
+    critic_obs, actions = torch.randn(B, OBS_DIM), torch.randn(B, ACT_DIM)
+    alg._update_critic(critic_obs, actions, torch.zeros(B), torch.zeros(B), aux_target)
+    return alg._last_critic_aux_loss, alg
+
+
+def test_aux_loss_norm_none_is_the_reference_mse_and_splits_the_logged_parts():
+    torch.manual_seed(0)
+    policy = _make_reference_policy(predict_reward=False)
+    alg = _make_alg(policy, aux_loss_mult=0.5)
+    assert alg.aux_loss_norm == "none"
+    B, D = 6, policy.critic.hidden_dim
+    critic_obs, actions, aux_target = torch.randn(B, OBS_DIM), torch.randn(B, ACT_DIM), torch.randn(B, D)
+    with torch.no_grad():
+        pred = policy.evaluate_q_features(critic_obs, actions, normalized=True, predict=True)
+        expected_aux = (pred - aux_target).pow(2).mean(-1).mean()
+    total = alg._update_critic(critic_obs, actions, torch.zeros(B), torch.zeros(B), aux_target)
+    torch.testing.assert_close(torch.tensor(alg._last_critic_aux_loss), expected_aux, rtol=1e-5, atol=1e-7)
+    assert total == pytest.approx(alg._last_critic_value_loss + 0.5 * alg._last_critic_aux_loss, rel=1e-5)
+
+
+def test_aux_loss_norm_rms_is_invariant_to_the_target_scale():
+    torch.manual_seed(3)
+    target = torch.randn(6, 8)
+    small, _ = _aux_only_loss("rms", target)
+    large, _ = _aux_only_loss("rms", 25.0 * target)
+    assert small == pytest.approx(large, rel=1e-4)
+    raw_small, _ = _aux_only_loss("none", target)
+    raw_large, _ = _aux_only_loss("none", 25.0 * target)
+    assert raw_large > 50.0 * raw_small  # the reference MSE grows with the scale
+
+
+def test_aux_loss_norm_rms_is_zero_for_a_rescaled_perfect_prediction():
+    torch.manual_seed(0)
+    policy = _make_reference_policy(predict_reward=False)
+    alg = _make_alg(policy, aux_loss_mult=1.0, aux_loss_norm="rms")
+    B = 5
+    critic_obs, actions = torch.randn(B, OBS_DIM), torch.randn(B, ACT_DIM)
+    with torch.no_grad():
+        pred = policy.evaluate_q_features(critic_obs, actions, normalized=True, predict=True)
+    alg._update_critic(critic_obs, actions, torch.zeros(B), torch.zeros(B), 7.0 * pred)
+    assert alg._last_critic_aux_loss == pytest.approx(0.0, abs=1e-6)
+
+
+def test_aux_loss_norm_rejects_unknown_values():
+    with pytest.raises(ValueError, match="aux_loss_norm"):
+        _make_alg(_make_reference_policy(predict_reward=False), aux_loss_mult=1.0, aux_loss_norm="cosine")
+
+
+def test_update_logs_value_aux_split_and_clip_fraction():
+    torch.manual_seed(0)
+    policy = _make_policy()
+    alg = _make_alg(policy, max_grad_norm=1e-8)
+    _rollout_one_step(alg)
+    alg.compute_returns(torch.randn(N_ENVS, OBS_DIM))
+    out = alg.update()
+    assert out["critic_clip_frac"] == pytest.approx(1.0)
+    assert out["critic_aux_loss"] == 0.0
+    assert out["critic_value_loss"] == pytest.approx(out["value_function"], rel=1e-6)
+
+
+# ----------------------------------------------------------------------
+# Reward normaliser in checkpoints
+# ----------------------------------------------------------------------
+
+
+def _collect_with_normaliser(alg, steps=40):
+    """As the runner does it: collection under inference_mode, one-step rollouts."""
+    for _ in range(steps):
+        with torch.inference_mode():
+            next_obs, _ = _rollout_one_step(alg, dones=(torch.rand(N_ENVS, 1) < 0.1).float())
+            alg.compute_returns(next_obs)
+        alg.update()
+
+
+def _save_and_load(alg, path, **overrides):
+    """Write ``alg`` the way OnPolicyRunner.save does and read it into a new algorithm."""
+    torch.save(
+        {
+            "model": alg.policy.state_dict(),
+            "optimizer": alg.optimizer.state_dict(),
+            "extra": alg.extra_state_dict(),
+        },
+        path,
+    )
+    saved = torch.load(path, weights_only=False)
+    fresh = _make_alg(_make_policy(), reward_normalization=True, **overrides)
+    fresh.policy.load_state_dict(saved["model"])
+    fresh.optimizer.load_state_dict(saved["optimizer"])
+    fresh.load_extra_state(saved["extra"])
+    return fresh
+
+
+def test_reward_normaliser_round_trip_continues_the_run_exactly(tmp_path):
+    torch.manual_seed(0)
+    alg = _make_alg(_make_policy(), reward_normalization=True)
+    _collect_with_normaliser(alg)
+    fresh = _save_and_load(alg, tmp_path / "model.pt")
+    for name, value in alg.reward_normalizer.state_dict().items():
+        assert torch.equal(value, fresh.reward_normalizer.state_dict()[name]), name
+    assert fresh.reward_normalizer.denominator() != REPPO(
+        _make_policy(), reward_normalization=True
+    ).reward_normalizer.denominator()
+
+    for a in (alg, fresh):  # the resumed run makes the same updates as the uninterrupted one
+        torch.manual_seed(1)
+        _collect_with_normaliser(a, steps=5)
+    torch.testing.assert_close(alg.reward_normalizer.denominator(), fresh.reward_normalizer.denominator(), rtol=0, atol=0)
+    for p, q in zip(alg.policy.parameters(), fresh.policy.parameters()):
+        torch.testing.assert_close(p, q, rtol=0, atol=0)
+
+
+def test_reward_normaliser_keeps_its_scale_with_another_number_of_envs(tmp_path):
+    torch.manual_seed(0)
+    alg = _make_alg(_make_policy(), reward_normalization=True)
+    _collect_with_normaliser(alg)
+    state = alg.extra_state_dict()
+    fresh = REPPO(_make_policy(), num_learning_epochs=1, num_mini_batches=1, reward_normalization=True)
+    fresh.init_storage("rl", N_ENVS + 3, 1, [OBS_DIM], [OBS_DIM], [ACT_DIM])
+    fresh.load_extra_state(state)
+    assert torch.equal(fresh.reward_normalizer.denominator(), alg.reward_normalizer.denominator())
+    fresh.reward_normalizer.update(torch.ones(N_ENVS + 3), torch.zeros(N_ENVS + 3))
+
+
+def test_old_checkpoint_without_the_normaliser_warns(capsys):
+    alg = _make_alg(_make_policy(), reward_normalization=True)
+    state = alg.extra_state_dict()
+    state.pop("reward_normalizer")
+    alg.load_extra_state(state)
+    assert "no reward normaliser state" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("mask_truncated", "counts"), [(True, False), (False, True)])
+def test_truncated_steps_count_in_the_critic_loss_only_when_unmasked(mask_truncated, counts):
+    """``critic_mask_truncated=False`` is the authors' ManiSkill setting (a success arrives as a truncation)."""
+    torch.manual_seed(0)
+    policy = _make_policy()
+    alg = _make_alg(policy, critic_mask_truncated=mask_truncated, weight_decay=0.0)
+    before = [p.detach().clone() for p in policy.critic.parameters()]
+    next_obs, _ = _rollout_one_step(alg, time_outs=torch.ones(N_ENVS))
+    alg.compute_returns(next_obs)
+    alg.update()
+    changed = any(not torch.equal(p, q) for p, q in zip(before, policy.critic.parameters()))
+    assert changed == counts

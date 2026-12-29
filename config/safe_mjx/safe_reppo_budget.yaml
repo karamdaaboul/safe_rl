@@ -1,0 +1,115 @@
+# Budget-paced Safe-REPPO: config/safe_mjx/safe_reppo_pid.yaml
+# plus the time-left and budget-left observation columns and a per-sample cost price from the episode's
+# budget pace (safe_rl/algorithms/safe_reppo_budget.py).
+# Everything else, step budgets included, as the source.
+#   python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --methods safe_reppo_budget ...
+algorithm:
+  class_name: SafeREPPOBudget
+  # The actor maximises (Q_r - lambda * Q_c) / (1 + lambda) inside REPPO's entropy term and KL gate.
+  constraint_mode: lagrangian
+  # Price per sample: mu = clamp(lambda + pace_gain * p, 0, lambda_max), p = C_t/d - pace_ratio * t/T.
+  # The PID's target is pace_ratio * d (85 of 100; Go1 17 of 20); cost_limits stays the budget d.
+  pace_ratio: 0.85
+  pace_gain: 10.0
+  cost_limits: [25.0]
+  # PID on J_hat - d in native cost units, one step per iteration. The gains are the ones of
+  # config/crax/ppol_pid.yaml, tuned there on normalised advantages. Here lambda weighs Q_c
+  # (about 1 on budget) against the reward Q.
+  lagrangian_pid: [0.1, 0.01, 0.01]  # [Kp, Ki, Kd]
+  lambda_init: [0.001]
+  lambda_max: 100.0
+  pid_i_max: 25.0                    # anti-windup cap on the integral term
+  pid_delta_p_ema_alpha: 0.95
+  pid_delta_d_ema_alpha: 0.95
+  pid_d_delay: 10
+  gamma: 0.99
+  lam: 0.95
+  desired_kl: 0.1
+  kl_clip_mode: clipped
+  init_alpha_temp: 0.01
+  init_alpha_kl: 0.01
+  target_entropy: -0.5
+  dual_optim_mode: actor
+  optimizer_class: adam
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  learning_rate: 0.0003
+  alpha_lr: 0.0003
+  max_grad_norm: 0.5
+  aux_loss_mult: 1.0
+  # Scale-free aux loss (RMS-normalised features). The encoder output grows under Adam with
+  # no weight decay, and the reference's raw-MSE aux loss grows with it until it dominates
+  # the critic gradient (Circle: 72 vs value ~0.1 at iteration 800). Same return and cost.
+  aux_loss_norm: rms
+  reward_scale: 1.0
+  reward_normalization: true
+  reward_norm_g_max: 10.0
+  num_learning_epochs: 4
+  num_mini_batches: 64
+
+policy:
+  class_name: SafeREPPOActorCritic
+  actor_type: stochastic
+  critic_type: reference
+  actor_obs_normalization: true
+  critic_obs_normalization: true
+  min_std: 0.0
+  squash: tanh
+  actor_kwargs:
+    network_type: mlp
+    hidden_dims: [512, 512]
+    activation: swish
+    use_layer_norm: true
+    norm_type: rmsnorm
+    log_std_squash: clamp
+    log_std_min: -10.0
+    log_std_max: 2.0
+    init_noise_std: 1.0
+  critic_kwargs:
+    num_atoms: 151
+    v_min: -15.0
+    v_max: 15.0
+    hidden_dim: 512
+    encoder_layers: 2
+    head_layers: 2
+    pred_layers: 2
+    activation: swish
+    norm: rmsnorm
+    prior_scale: 40.9
+  # Costs are scaled by (1 - gamma) * T / d, so Q_c ~ 1 for a policy on budget. With cost_rescale_to 25
+  # a 0/1 task cost becomes 0.25 per step, so the worst case (cost every step) is 0.25 T / d = 10 at
+  # T = 1000, d = 25: the [0, 10] grid of the CRAX config covers it. frac_cost_targets_clipped_<i> is logged.
+  # Architecture copies critic_kwargs; no aux loss and no encoder sharing with the reward critic.
+  cost_critic_kwargs:
+    num_atoms: 201
+    v_min: 0.0
+    v_max: 10.0
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 800
+  # REPPOActorCritic normalizes its own inputs (actor/critic_obs_normalization above).
+  empirical_normalization: false
+  save_interval: 100
+  # SafePlaygroundVecEnv has no separate eval env, and safe RL never evaluates on training envs;
+  # the launcher evaluates the final checkpoint on a fresh env instead.
+  eval_interval: 0
+  cost_signal: rollout_rate        # J_hat = T x mean per-step cost of the current rollout
+  experiment_name: safe_mjx_safe_reppo_budget
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_safe_mjx
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  kwargs:
+    horizon_feature: true          # time left (T - t) / T, appended to actor and critic observations
+    budget_feature: true           # budget left (d - C_t) / d, likewise
+    cost_rescale_to: 25.0          # task budget (100, Go1: 20) -> 25; logs keep the native cost as cost_native

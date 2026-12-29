@@ -1,0 +1,100 @@
+# Safe REPPO (PID Lagrangian) on Unitree's G1 obstacle navigation task, Unitree-G1-Nav-Obstacles-Safe-Collision.
+# Same task, costs, budgets [fall 0, collision 0.5, velocity 2.0], PID gains, multiplier cap and PID input as
+# config/unitree_g1_nav/ppol_pid.yaml, and the same 65.5M decisions (512 x 1024 envs x 128 steps). The algorithm side
+# is the G1 Safe REPPO (config/unitree_g1/safe_reppo_pid.yaml) with these changes for this task:
+#   gamma 0.99 (the task's discount, as for PPO; 0.97 was the walking recipe), 3 tanh actions in [-1, 1] (no legs box),
+#   cost critics on [0, 40] (a push into a box counts every 5 ms substep), and the fall budget of 0 as a PID target
+#   with a positive cost scale (1 fall per episode reads 1).
+algorithm:
+  class_name: SafeREPPO
+  constraint_mode: lagrangian
+  # Cost scale c~ = c (1 - gamma) T / d: d = 1 fall, 0.5 collision substeps, 2.0 velocity units per episode.
+  cost_limits: [1.0, 0.5, 2.0]
+  pid_cost_limits: task            # the PID targets: the task's budgets [0, 0.5, 2.0], filled in by the launcher
+  lagrangian_pid: [0.1, 0.003, 0.01]  # [Kp, Ki, Kd], as PPOL_PID
+  lambda_init: [0.001, 0.001, 0.001]
+  lambda_max: 5.0
+  pid_delta_p_ema_alpha: 0.95
+  pid_delta_d_ema_alpha: 0.95
+  pid_d_delay: 10
+  gamma: 0.99
+  lam: 0.95
+  desired_kl: 0.1
+  kl_clip_mode: clipped
+  kl_estimator: analytic
+  init_alpha_temp: 0.01
+  init_alpha_kl: 0.01
+  target_entropy: -0.5
+  dual_optim_mode: actor
+  optimizer_class: adam
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  learning_rate: 0.0003
+  alpha_lr: 0.0003
+  max_grad_norm: 0.5
+  aux_loss_mult: 1.0
+  aux_loss_norm: rms
+  reward_scale: 1.0
+  reward_normalization: true
+  reward_norm_g_max: 10.0
+  num_learning_epochs: 8
+  num_mini_batches: 16
+
+policy:
+  class_name: SafeREPPOActorCritic
+  actor_type: stochastic
+  critic_type: reference
+  actor_obs_normalization: true
+  critic_obs_normalization: true
+  min_std: 0.0
+  squash: tanh
+  action_bounds: 1.0
+  actor_kwargs:
+    network_type: mlp
+    hidden_dims: [512, 512, 512]
+    activation: swish
+    use_layer_norm: true
+    norm_type: rmsnorm
+    log_std_squash: clamp
+    log_std_min: -10.0
+    log_std_max: 2.0
+    init_noise_std: 0.5
+    head_init: tuned                 # mean command ~0 (stand), log-std bias log(0.5)
+  critic_kwargs:
+    num_atoms: 151
+    v_min: -15.0
+    v_max: 15.0
+    hidden_dim: 512
+    encoder_layers: 2
+    head_layers: 2
+    pred_layers: 2
+    activation: swish
+    norm: rmsnorm
+    prior_scale: 40.9
+  cost_critic_kwargs:
+    num_atoms: 201
+    v_min: 0.0
+    v_max: 40.0
+
+runner:
+  num_steps_per_env: 128           # with --num_envs 1024
+  max_iterations: 500
+  empirical_normalization: false
+  save_interval: 25
+  eval_interval: 0
+  cost_signal: rollout_rate
+  experiment_name: unitree_g1_nav_safe_reppo_pid
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_unitree_g1
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  task_costs: true
