@@ -1,0 +1,60 @@
+# safe_rl's PPO on Unitree's G1 walking task (unitree_rl_mjlab Unitree-G1-Flat) with the G1 safety cost logged only.
+# The settings are Unitree's own G1 velocity recipe (src/tasks/velocity/config/g1/rl_cfg.py at unitree_rl_mjlab
+# 9a8e131), mapped to safe_rl as unitree_rl_mjlab's scripts/train_safe_rl.py maps them: actor and critic MLPs
+# (512, 256, 128) ELU with observation normalisation, Gaussian with a scalar std starting at 1.0, clip 0.2, clipped
+# value loss, entropy 0.01, 5 epochs x 4 minibatches, lr 1e-3 with the adaptive KL schedule (target 0.01), discount
+# 0.99, GAE 0.95, grad norm 1.0, 24 steps per env. Unitree trains 10001 iterations at 4096 envs.
+#   python scripts/train/train_unitree_g1_safe.py --task Unitree-G1-Flat --config config/unitree_g1/ppo.yaml ...
+algorithm:
+  class_name: PPO
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  desired_kl: 0.01
+  entropy_coef: 0.01
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.001
+  num_learning_epochs: 5
+  num_mini_batches: 4
+  schedule: adaptive
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCritic
+  actor_type: gaussian
+  critic_type: standard
+  actor_obs_normalization: true
+  critic_obs_normalization: true
+  actor_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: elu
+
+runner:
+  num_steps_per_env: 24
+  max_iterations: 10001
+  empirical_normalization: false   # the policy normalises its own inputs (actor/critic_obs_normalization)
+  save_interval: 100
+  experiment_name: unitree_g1_ppo
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_unitree_g1
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  # Unsafe steps per 1000-step episode (native units). Only logged under PPO; the constrained budget is set from
+  # this PPO run (half its cost, as for the Playground G1), frozen before any constrained run.
+  cost_limit: 60.0

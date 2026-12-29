@@ -1,0 +1,74 @@
+# PPO-Lagrangian with a PID multiplier (PPOL_PID) on Unitree's G1 obstacle navigation task,
+# Unitree-G1-Nav-Obstacles-Safe-Collision (unitree_rl_mjlab b22095c): a frozen low-level walker follows the velocity
+# command this policy sends (vx, vy, yaw rate, every 0.2 s) towards a goal ~2 m away between boxes 0.4-0.6 m tall,
+# seen through a 13 x 13 height scan. 12 s episodes (60 decisions). The task's own costs, in this order:
+#   fall       1 on the step the robot tips over (> 70 deg), budget 0 per episode
+#   collision  physics substeps with a hip/knee/ankle-pitch link pushing into a box (> 10 N), budget 0.5 per episode
+#   velocity   0.5 x how far the command exceeds the walker's range (1 m/s, 1 rad/s), budget 2.0 per episode
+# The recipe is the tuned June one (config/mjlab/unitree_g1_nav_obstacles_ppol_pid.yaml, its best run at
+# collision budget 0.5: at_goal 0.56, collision cost 0.71 per episode, doc/evaluations.md in unitree_rl_mjlab),
+# except that the PID reads the rollout's cost rate like Safe REPPO (cost_signal), so both get the same input.
+# 2000 x 4096 envs x 8 steps = 65.5M decisions.
+algorithm:
+  class_name: PPOL_PID
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  desired_kl: 0.005
+  entropy_coef: 0.01
+  gamma: 0.99
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 5
+  num_mini_batches: 4
+  schedule: adaptive
+  cost_limits: task                # the task's budgets [0, 0.5, 2.0], filled in by the launcher
+  lagrangian_pid: [0.1, 0.003, 0.01]  # [Kp, Ki, Kd]
+  lambda_init: [0.001, 0.001, 0.001]
+  lambda_max: 5.0
+  pid_delta_p_ema_alpha: 0.95
+  pid_delta_d_ema_alpha: 0.95
+  pid_d_delay: 10
+  sum_norm: true
+  diff_norm: false
+  cost_loss_coef: 1.0
+  use_clipped_cost_loss: true
+
+policy:
+  class_name: ActorCriticCost
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [256, 256, 128]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [256, 256, 128]
+    activation: elu
+  cost_critic_kwargs:
+    hidden_dims: [256, 256, 128]
+    activation: elu
+
+runner:
+  num_steps_per_env: 8             # with --num_envs 4096
+  max_iterations: 2000
+  empirical_normalization: false
+  save_interval: 100
+  eval_interval: 0
+  cost_signal: rollout_rate        # J_hat = T x mean per-step cost of the current rollout, per constraint
+  experiment_name: unitree_g1_nav_ppol_pid
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_unitree_g1
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  task_costs: true                 # use the task's own costs and budgets (not the G1 walking safety cost)

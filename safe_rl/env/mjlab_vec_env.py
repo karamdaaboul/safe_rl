@@ -31,10 +31,18 @@ class MjlabVecEnv(VecEnv):
         self._last_extras: dict[str, Any] | None = None
         self._require_final_observations = False
         self._snapshot_groups: tuple[str, ...] = ()
+        self._snapshot_update_history = False
         self._final_observations: dict[str, torch.Tensor] | None = None
 
-    def enable_final_observations(self) -> None:
+    def enable_final_observations(self, stateful: bool = False) -> None:
         """Require real timeout successors for off-policy replay.
+
+        ``stateful=True`` also snapshots tasks with commands, step/interval events and observation noise, as long as
+        no observation term keeps more than the current value (history length at most 1) or delays it. There the
+        pre-reset snapshot is the terminal observation: the command is the terminal command, a push has already
+        moved the terminal state, a noisy group gets its own fresh noise draw (the same observation process), and a
+        history buffer of length 1 holds only the current value, so it is refreshed (``update_history=True``) and
+        the step's own observation overwrites it afterwards (Unitree's G1 velocity task).
 
         Native final observations are forwarded when available. Older mjlab
         releases need a pre-reset snapshot. That fallback is limited to stateless,
@@ -44,9 +52,26 @@ class MjlabVecEnv(VecEnv):
         """
         self._require_final_observations = True
         self._snapshot_groups = ()
+        self._snapshot_update_history = False
         env = self.unwrapped
         manager = getattr(env, "observation_manager", None)
         if manager is None or not callable(getattr(env, "_reset_idx", None)):
+            return
+        if stateful:
+            groups = tuple(key for key in ("actor", "policy", "critic") if key in manager.active_terms)
+            if not any(key in groups for key in ("actor", "policy")):
+                return
+            longest = 0
+            for group in groups:
+                if not manager.cfg[group].concatenate_terms:
+                    return
+                for term in manager.active_terms[group]:
+                    cfg = manager.get_term_cfg(group, term)
+                    if cfg.history_length > 1 or cfg.delay_max_lag:
+                        return
+                    longest = max(longest, int(cfg.history_length))
+            self._snapshot_groups = groups
+            self._snapshot_update_history = longest == 1
             return
         if getattr(env.cfg, "commands", {}):
             return
@@ -123,7 +148,12 @@ class MjlabVecEnv(VecEnv):
 
         costs = info.get("costs", info.get("cost"))
         if costs is not None:
-            extras["costs"] = self._as_float_tensor(costs)
+            costs = self._as_float_tensor(costs)
+            if costs.dim() == 2 and costs.shape[1] == 1 and len(self.cost_limits or ()) <= 1:
+                costs = costs[:, 0]  # one constraint: (num_envs,), the shape the runner and the other adapters use
+            extras["costs"] = costs
+        if "cost_terms" in info:  # the limits behind a cost built from several (e.g. the safe G1 task)
+            extras["cost_terms"] = self._as_float_tensor(info["cost_terms"])
 
         self._last_obs, self._last_extras = obs_tensor, extras
         return obs_tensor, rewards_tensor, dones, extras
@@ -145,7 +175,9 @@ class MjlabVecEnv(VecEnv):
                 env.sim.forward()
                 env.sim.sense()
                 self._final_observations = {
-                    group: env.observation_manager.compute_group(group, update_history=False).clone()
+                    group: env.observation_manager.compute_group(
+                        group, update_history=self._snapshot_update_history
+                    ).clone()
                     for group in self._snapshot_groups
                 }
             return reset_idx(env_ids)

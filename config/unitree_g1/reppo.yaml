@@ -1,0 +1,114 @@
+# Plain REPPO (no safety rule) on Unitree's G1 walking task (unitree_rl_mjlab Unitree-G1-Flat) with the G1 safety
+# cost logged only. The Safe-REPPO code path with constraint_mode none, as the
+# Playground G1 probe (config/g1/reppo_probe.yaml); every setting equals that file except what the task changes:
+#   - discount 0.99, Unitree's own (their PPO recipe for this task; Playground's G1 recipe uses 0.97);
+#   - 4096 envs x 32 steps x 1526 iterations = 200M env steps (Playground G1: 8192 x 20 x 1220 = 200M), so a run
+#     fits a 12 GB GPU; Unitree's PPO is compared at its own checkpoint with the same env steps as well;
+#   - mjlab tasks scale every reward term by dt (0.02), so returns are ~50x smaller than Playground's; REPPO's
+#     reward normalisation (on, as in every Safe-REPPO config) rescales them;
+#   - the cost limit (60 unsafe steps per episode) only sizes the cost critic here; constrained runs use the budget
+#     set from PPO.
+#   python scripts/train/train_unitree_g1_safe.py --task Unitree-G1-Flat --config config/unitree_g1/reppo.yaml ...
+algorithm:
+  class_name: SafeREPPO
+  # The actor maximises (Q_r - lambda * Q_c) / (1 + lambda) inside REPPO's entropy term and KL gate.
+  constraint_mode: none            # unconstrained probe
+  cost_limits: [60.0]
+  # PID on J_hat - d in native cost units, one step per iteration. The gains are the ones of
+  # config/crax/ppol_pid.yaml, tuned there on normalised advantages. Here lambda weighs Q_c
+  # (about 1 on budget) against the reward Q.
+  lagrangian_pid: [0.1, 0.01, 0.01]  # [Kp, Ki, Kd]
+  lambda_init: [0.001]
+  lambda_max: 100.0
+  pid_i_max: 25.0                    # anti-windup cap on the integral term
+  pid_delta_p_ema_alpha: 0.95
+  pid_delta_d_ema_alpha: 0.95
+  pid_d_delay: 10
+  gamma: 0.99
+  lam: 0.95
+  desired_kl: 0.1
+  kl_clip_mode: clipped
+  init_alpha_temp: 0.01
+  init_alpha_kl: 0.01
+  target_entropy: -0.5
+  dual_optim_mode: actor
+  optimizer_class: adam
+  weight_decay: 0.0
+  betas:
+  - 0.9
+  - 0.999
+  learning_rate: 0.0003
+  alpha_lr: 0.0003
+  max_grad_norm: 0.5
+  aux_loss_mult: 1.0
+  # Scale-free aux loss (RMS-normalised features). The encoder output grows under Adam with
+  # no weight decay, and the reference's raw-MSE aux loss grows with it until it dominates
+  # the critic gradient (Circle: 72 vs value ~0.1 at iteration 800). Same return and cost.
+  aux_loss_norm: rms
+  reward_scale: 1.0
+  reward_normalization: true
+  reward_norm_g_max: 10.0
+  num_learning_epochs: 4
+  num_mini_batches: 64
+
+policy:
+  class_name: SafeREPPOActorCritic
+  actor_type: stochastic
+  critic_type: reference
+  actor_obs_normalization: true
+  critic_obs_normalization: true
+  min_std: 0.0
+  squash: tanh
+  actor_kwargs:
+    network_type: mlp
+    hidden_dims: [512, 512]
+    activation: swish
+    use_layer_norm: true
+    norm_type: rmsnorm
+    log_std_squash: clamp
+    log_std_min: -10.0
+    log_std_max: 2.0
+    init_noise_std: 1.0
+  critic_kwargs:
+    num_atoms: 151
+    v_min: -15.0
+    v_max: 15.0
+    hidden_dim: 512
+    encoder_layers: 2
+    head_layers: 2
+    pred_layers: 2
+    activation: swish
+    norm: rmsnorm
+    prior_scale: 40.9
+  # Costs are scaled by (1 - gamma) * T / d, so Q_c ~ 1 for a policy on budget. Here an unsafe step costs
+  # 0.01 * 1000 / 60 = 0.17, so the [0, 10] grid covers up to ~60 % unsafe steps; frac_cost_targets_clipped_<i>
+  # is logged. The cost critic is trained and logged only (constraint_mode none).
+  # Architecture copies critic_kwargs; no aux loss and no encoder sharing with the reward critic.
+  cost_critic_kwargs:
+    num_atoms: 201
+    v_min: 0.0
+    v_max: 10.0
+
+runner:
+  num_steps_per_env: 32
+  max_iterations: 1526
+  # REPPOActorCritic normalizes its own inputs (actor/critic_obs_normalization above).
+  empirical_normalization: false
+  save_interval: 100
+  # SafePlaygroundVecEnv has no separate eval env, and safe RL never evaluates on training envs;
+  # the launcher evaluates the final checkpoint on a fresh env instead.
+  eval_interval: 0
+  cost_signal: rollout_rate        # J_hat = T x mean per-step cost of the current rollout
+  experiment_name: unitree_g1_reppo
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_unitree_g1
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  cost_limit: 60.0                 # native unsafe steps per episode; logged only (constraint_mode none)
