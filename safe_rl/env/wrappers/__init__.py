@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 
 _WRAPPERS = {
+    "BudgetPlaygroundVecEnv": ".budget_playground_vec_env",
     "CLFRewardWrapper": ".clf_reward_wrapper",
     "GeometricMarginWrapper": ".geom_margin_wrapper",
     "HorizonAugmentedVecEnv": ".horizon_augmented_vec_env",

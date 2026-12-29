@@ -41,6 +41,12 @@ def make_env(env_id: str, num_envs: int | None = None, **kwargs: Any) -> VecEnv:
         return CraxVecEnv(env_id=env_id, num_envs=num_envs, **kwargs)
 
     if env_id.startswith("SafeMjx-"):
+        # Time-left and budget-left observation columns (budget-paced Safe-REPPO). A subclass, so the plain
+        # adapter keeps exactly its current behaviour; falsy keys mean "plain env".
+        if kwargs.get("horizon_feature") or kwargs.get("budget_feature"):
+            from .wrappers.budget_playground_vec_env import BudgetPlaygroundVecEnv
+
+            return BudgetPlaygroundVecEnv(env_id=env_id, num_envs=num_envs, **kwargs)
         from .safe_playground_vec_env import SafePlaygroundVecEnv
 
         return SafePlaygroundVecEnv(env_id=env_id, num_envs=num_envs, **kwargs)

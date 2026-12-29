@@ -1,0 +1,64 @@
+# Unconstrained PPO on the safe G1 humanoid (SafeMjx-G1JoystickFlatTerrain), the comparison to the unconstrained
+# REPPO probe (config/g1/reppo_probe.yaml). Same env (random physics per training seed, Playground's G1 pushes),
+# same budget of simulator steps (8192 envs x 20 steps x 1220 iterations = 199.9M) and the same discount 0.97.
+# The PPO settings are MuJoCo Playground's tuned Brax PPO recipe for G1JoystickFlatTerrain (locomotion_params.py):
+# policy and value MLPs (512, 256, 128), value on the privileged state, entropy 0.005, clip 0.2, lr 3e-4 fixed,
+# 4 epochs x 32 minibatches (5120 transitions each, as Brax's 256 envs x 20 steps), grad norm 1.0, observation
+# normalisation. ELU and a state-independent std as in Playground's RSL-RL recipe. The safety cost is only logged.
+#   python scripts/bench/run_crax_bench.py --env_prefix SafeMjx- --config_dir config/g1 \
+#       --tasks G1JoystickFlatTerrain --methods ppo --num_envs 8192 ...
+algorithm:
+  class_name: PPO
+  normalize_advantage_per_mini_batch: false
+  value_loss_coef: 1.0
+  clip_param: 0.2
+  use_clipped_value_loss: true
+  desired_kl: 0.01
+  entropy_coef: 0.005
+  gamma: 0.97
+  lam: 0.95
+  max_grad_norm: 1.0
+  learning_rate: 0.0003
+  num_learning_epochs: 4
+  num_mini_batches: 32
+  schedule: fixed
+  rnd_cfg: null
+  symmetry_cfg: null
+
+policy:
+  class_name: ActorCritic
+  actor_type: gaussian
+  critic_type: standard
+  actor_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: elu
+    init_noise_std: 1.0
+    noise_std_type: scalar
+  critic_kwargs:
+    hidden_dims: [512, 256, 128]
+    activation: elu
+
+runner:
+  num_steps_per_env: 20
+  max_iterations: 1220
+  empirical_normalization: true
+  save_interval: 100
+  # SafePlaygroundVecEnv has no separate eval env; the launcher evaluates the final checkpoint on a fresh env.
+  eval_interval: 0
+  experiment_name: g1_ppo
+  run_name: ""
+  logger: wandb
+  wandb_project: safe_rl_safe_mjx
+  load_run: -1
+  resume_path: null
+  checkpoint: -1
+
+runner_class_name: OnPolicyRunner
+seed: 1
+
+env:
+  kwargs:
+    cost_rescale_to: 25.0          # task budget (60 native steps) -> 25; logs keep the native cost as cost_native
+    # Every env gets its own physics from Playground's G1 domain randomizer, drawn once from the training seed;
+    # Playground's G1 pushes (every 5-10 s, 0.1-2.0 m/s) are on by default.
+    physics_randomization: true
